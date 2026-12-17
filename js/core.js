@@ -2,7 +2,7 @@
    CONTROLE DE VERSÃO:
    Sempre que modificar este arquivo incremente HUB_VERSION em +1.
    ===================================================================== */
-const HUB_VERSION = "24.5";
+const HUB_VERSION = "24.6";
 window.HUB_VERSION = HUB_VERSION;
 document.getElementById("project-version").textContent = `v${HUB_VERSION}`;
 
@@ -129,11 +129,30 @@ async function fetchThemes(id){
     if(tags.includes("lyrics"))score-=5000;
     return score;
   };
+
+  // Reserva primeiro as sequências explícitas para que um tema sem sequência
+  // não receba um slug que já pertence a outro OP/ED do mesmo anime.
+  const usedSequences={OP:new Set(),ED:new Set()};
+  for(const t of anime.animethemes){
+    const type=cleanText(t.type).toUpperCase();
+    if(!usedSequences[type]||t.sequence==null||t.sequence==="")continue;
+    const explicitSequence=Number(t.sequence);
+    if(Number.isInteger(explicitSequence)&&explicitSequence>0){
+      usedSequences[type].add(explicitSequence);
+    }
+  }
+
   const th=[];
   for(const t of anime.animethemes){
     const type=cleanText(t.type).toUpperCase();
-    const sequence=Number(t.sequence);
-    if(!["OP","ED"].includes(type)||!Number.isInteger(sequence)||sequence<1)continue;
+    if(!["OP","ED"].includes(type))continue;
+
+    let sequence=t.sequence==null||t.sequence===""?NaN:Number(t.sequence);
+    if(!Number.isInteger(sequence)||sequence<1){
+      sequence=1;
+      while(usedSequences[type].has(sequence))sequence++;
+      usedSequences[type].add(sequence);
+    }
     const slug=`${type}${sequence}`;
     const entries=(t.animethemeentries||[]).map(entry=>{
       const videos=(entry.videos?.nodes||[]).filter(v=>v?.link).sort((a,b)=>videoScore(b)-videoScore(a));
