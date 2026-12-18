@@ -31,10 +31,10 @@ async function load({sync=false}={}){
     else{$("sub").textContent="";$("view").innerHTML=`<div class="msg err">Não consegui carregar "${esc(user)}": ${esc(e.message)}. Confira se o perfil é público.</div>`;}
   }finally{loadingCatalog=false;button.disabled=false;}
 }
-document.querySelectorAll(".tabs button").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;
-  // Fecha o modal de anime ao navegar para outra área do Hub, evitando que ele permaneça sobre a página.
-  if($("dlg")?.open)$("dlg").close();
-  document.querySelectorAll(".tabs button").forEach(x=>x.setAttribute("aria-selected",x===b));if(animes.length||tab==="stats"||tab==="ranking"||tab==="writing-style")render()}));
+document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;
+  // Fecha a página do anime ao navegar para outra área do Hub.
+  closeAnimePage({historyMode:"replace"});
+  document.querySelectorAll("[data-tab]").forEach(x=>x.setAttribute("aria-selected",String(x===b)));if(animes.length||["stats","ranking","writing-style","settings"].includes(tab))render()}));
 ["search-query", "type", "year", "season", "limit"].forEach(id => {
   const el = $(id);
   if (!el) return;
@@ -46,6 +46,7 @@ function updateMe(){
   $("login").textContent=fbUser?"Sair":"Entrar com Google";
   $("export-data").classList.toggle("hidden",!fbUser);
   $("import-data").classList.toggle("hidden",!fbUser);
+  const name=fbUser?.name||"Visitante";const profile=document.querySelector(".sidebar-profile-info strong");if(profile)profile.innerHTML=`${esc(name)} <span class="profile-online" aria-label="Sessão ativa"></span>`;
   // Estatísticas e Ranking musical são públicos; somente os controles de edição
   // continuam condicionados à autenticação do proprietário.
   if(!fbUser)$("sync-status").textContent="Catálogo público via AniList; entre com a conta proprietária para editar seus dados.";
@@ -180,6 +181,7 @@ $("login").addEventListener("click",()=>{
   (fbUser?hubFB.logout():hubFB.login()).catch(err=>alert("Não foi possível entrar: "+err.code));
 });
 document.addEventListener("click",async e=>{
+  if(e.target.closest("[data-upcoming-retry]")){e.preventDefault();loadUpcomingEpisodes({force:true});return;}
   const calendarPickerMenus=document.querySelectorAll("#diary-calendar .calendar-picker-menu");
   if(!e.target.closest(".calendar-picker"))calendarPickerMenus.forEach(m=>m.classList.add("hidden"));
   const languageTrigger=e.target.closest("#language-trigger");
@@ -229,26 +231,10 @@ document.addEventListener("click",async e=>{
     }catch(err){if(status)status.textContent="Não foi possível salvar: "+(err.code||err.message||"erro desconhecido");confirmDefinitive.disabled=false;}
     return;
   }
-  const modeButton=e.target.closest("[data-dialog-mode]");
-  if(modeButton){
-    const dialog=$("dlg"),expanded=!dialog.classList.contains("fullscreen"),id=Number(window.activeDiaryAnime);
-    if(expanded){
-      dialog.classList.add("fullscreen");
-      updateAnimeUrl(id,{method:"pushState",state:{hubAnimeId:id,hubAnimeFullscreen:true,hubAnimeDirect:false,hubAnimeFromCompact:true}});
-    }else if(getAnimeUrlId()===id){
-      if(history.state?.hubAnimeFromCompact&&history.state?.hubAnimeFullscreen){history.back();return;}
-      updateAnimeUrl(null,{state:{hubAnimeId:null,hubAnimeFullscreen:false,hubAnimeDirect:false,hubAnimeFromCompact:false,hubCompactAnime:id}});
-      dialog.classList.remove("fullscreen");
-    }else dialog.classList.remove("fullscreen");
-    modeButton.textContent=expanded?"↙":"⛶";
-    modeButton.setAttribute("aria-label",expanded?"Voltar à janela compacta":"Expandir para tela cheia");
-    modeButton.title=expanded?"Voltar à janela compacta":"Expandir para tela cheia";
-    return;
-  }
   const detailTab=e.target.closest("[data-detail-tab]");
   if(detailTab){const name=detailTab.dataset.detailTab;
-    document.querySelectorAll("[data-detail-tab]").forEach(b=>b.setAttribute("aria-selected",String(b===detailTab)));
-    ["themes","experience","diary","reviews"].forEach(tabName=>$(`detail-${tabName}`).classList.toggle("hidden",name!==tabName));
+    document.querySelectorAll("[data-detail-tab]").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.detailTab===name && b.closest(".detail-tabs"))));
+    ["overview","themes","experience","diary","reviews"].forEach(tabName=>$(`detail-${tabName}`).classList.toggle("hidden",name!==tabName));
     if(name==="diary"&&activeDiaryAnime!=null)loadDiary(activeDiaryAnime);
     if(name==="experience"&&activeDiaryAnime!=null)loadExperience(activeDiaryAnime);
     if(name==="reviews"&&activeDiaryAnime!=null&&fbUser&&typeof renderAnimeReviewPanel==="function")renderAnimeReviewPanel(activeDiaryAnime);
@@ -297,42 +283,14 @@ document.addEventListener("click",async e=>{
     render();$("sub").scrollIntoView({behavior:"smooth"});return}
 const b=e.target.closest("[data-id]");if(b&&!$("dlg").contains(b)&&!b.closest("[data-ws-action]"))openAnime(+b.dataset.id);
   const c=e.target.closest("[data-copy]");if(c){navigator.clipboard?.writeText(c.dataset.copy);c.textContent="Copiado"}});
-$("dlg").addEventListener("click",(e)=>{
-  // Clicking the dialog backdrop closes the anime pop-out; clicks inside remain untouched.
-  if(e.target === $("dlg")) $("dlg").close();
-});
-$("dlg").addEventListener("close",()=>{
-  const dialog=$("dlg"),id=Number(window.activeDiaryAnime);
-  dialog.classList.remove("fullscreen");
-  if(getAnimeUrlId()===id){
-    if(history.state?.hubAnimeFromCompact&&history.state?.hubAnimeFullscreen){
-      history.back();
-    }else{
-      updateAnimeUrl(null,{state:{hubAnimeId:null,hubAnimeFullscreen:false,hubAnimeDirect:false,hubAnimeFromCompact:false,hubCompactAnime:null}});
-    }
-  }
-  if(history.state?.hubCompactAnime===id)updateAnimeUrl(null,{state:{hubCompactAnime:null}});
-});
 window.addEventListener("popstate",()=>{
-  const id=getAnimeUrlId(),dialog=$("dlg");
+  const id=getAnimeUrlId(),page=$("dlg");
   if(id!==null){
-    if(dialog.open&&Number(window.activeDiaryAnime)===id){
-      dialog.classList.add("fullscreen");
-    }else if(animes.length){
-      openAnime(id,{fullscreen:true,fromUrl:true});
-    }
-    const button=dialog.querySelector("[data-dialog-mode]");
-    if(button){button.textContent="↙";button.setAttribute("aria-label","Voltar à janela compacta");button.title="Voltar à janela compacta";}
+    if(isAnimePageOpen()&&Number(window.activeDiaryAnime)===id)return;
+    if(animes.length)openAnime(id,{fromUrl:true});
     return;
   }
-  if(!dialog.open)return;
-  if(history.state?.hubCompactAnime===Number(window.activeDiaryAnime)){
-    dialog.classList.remove("fullscreen");
-    const button=dialog.querySelector("[data-dialog-mode]");
-    if(button){button.textContent="⛶";button.setAttribute("aria-label","Expandir para tela cheia");button.title="Expandir para tela cheia";}
-  }else{
-    dialog.close();
-  }
+  page.classList.remove("is-open","fullscreen");
 });
 $("load").addEventListener("click",()=>load({sync:true}));
 $("export-data").addEventListener("click",async()=>{

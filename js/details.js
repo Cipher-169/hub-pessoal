@@ -1,33 +1,38 @@
-async function openAnime(id,{fullscreen=false,fromUrl=false}={}){
-  const a=byId(id),d=$("dlg"),wasOpen=d.open,wasFullscreen=d.classList.contains("fullscreen");activeDiaryAnime=id;window.activeDiaryAnime=id;
-  if(!wasOpen&&!fromUrl){
-    updateAnimeUrl(null,{state:{hubCompactAnime:id,hubAnimeId:null,hubAnimeFullscreen:false,hubAnimeDirect:false,hubAnimeFromCompact:false}});
+async function openAnime(id,{fromUrl=false}={}){
+  const a=byId(id),d=$("dlg");activeDiaryAnime=id;window.activeDiaryAnime=id;
+  if(!fromUrl&&getAnimeUrlId()!==Number(id)){
+    updateAnimeUrl(id,{method:"pushState",state:{hubAnimeId:Number(id),hubAnimeDirect:false,hubAnimeFullscreen:true,hubAnimeFromCompact:false,hubCompactAnime:null}});
   }
   let note={};try{note=await hubFB.getAnimeNote(id)}catch(e){}
-  
+  if(getAnimeUrlId()!==Number(id))return;
+
   // Selo visual da nota provisória para o cabeçalho (compatível com registros antigos).
   const headerProvisionalScore = note?.provisionalScore;
   const provBadge = headerProvisionalScore !== null && headerProvisionalScore !== undefined && Number.isFinite(Number(headerProvisionalScore))
     ? `<span class="tier provisional-rating-badge" style="--c:var(--gold)">${esc(headerProvisionalScore)} <small>Provisória</small></span>`
     : (note?.provisionalTier ? `<span class="tier provisional-rating-badge" style="--c:var(--gold)">${esc(note.provisionalTier)} <small>Provisória antiga</small></span>` : '');
 
-  d.innerHTML=`<div class="dh" ${bg(a?.banner||a?.cover)}><button type="button" class="dmode" data-dialog-mode aria-label="Expandir para tela cheia" title="Expandir para tela cheia">⛶</button><button class="dx" onclick="dlg.close()">Fechar</button><h2>${esc(a?.title||"Anime "+id)}</h2>
-   <div class="meta">${a?when(a):""} ${a?.score?badge(a.score):""} ${provBadge} · <a href="${a?.url||"https://anilist.co/anime/"+id}" target="_blank" rel="noopener">AniList</a></div>
-   <div><button type="button" class="anime-refresh" data-refresh-anime="${id}">↻ Atualizar dados deste anime</button><span class="anime-refresh-status" id="anime-refresh-status" role="status"></span></div></div>
-   <div class="db"><div class="detail-tabs"><button type="button" data-detail-tab="themes" aria-selected="true">OP e ED</button><button type="button" data-detail-tab="experience" aria-selected="false">Minha experiência</button><button type="button" data-detail-tab="diary" aria-selected="false">Diário de episódios</button><button type="button" data-detail-tab="reviews" aria-selected="false">Resenhas</button></div>
-   <section id="detail-themes"><div id="themes" class="msg">Carregando músicas e comentários salvos…</div></section>
+  const progress=Number(a?.progress)||0,total=Number(a?.eps)||0,progressPct=total?Math.min(100,Math.round(progress/total*100)):0;
+  const statusLabels={CURRENT:"Assistindo",REPEATING:"Reassistindo",COMPLETED:"Concluído",PAUSED:"Pausado",DROPPED:"Abandonado",PLANNING:"Planejado"};
+  const statusLabel=statusLabels[a?.status]||"Na biblioteca";
+  d.innerHTML=`<header class="anime-detail-hero" ${bg(a?.banner||a?.cover)}>
+    <div class="anime-detail-hero-shade"></div><button class="dx" onclick="closeAnimePage()">Fechar</button>
+    <div class="anime-detail-hero-content"><div class="anime-detail-cover">${a?.cover?`<img src="${esc(a.cover)}" alt="Capa de ${esc(a?.title||"anime")}">`:""}</div>
+      <div class="anime-detail-heading"><div class="anime-detail-kickers"><span class="anime-detail-status">${esc(statusLabel)}</span>${when(a)?`<span>${esc(when(a))}</span>`:""}${a?.format?`<span>${esc(a.format.replaceAll("_"," "))}</span>`:""}</div>
+      <h1>${esc(a?.title||"Anime "+id)}</h1><div class="anime-detail-ratings">${a?.averageScore?`<span>★ ${Number(a.averageScore/10).toFixed(1)} <small>AniList</small></span>`:""}${a?.score?`<span>Minha nota: ${Number(a.score/10).toFixed(1)}/10</span>`:""}${provBadge}</div>
+      <div class="anime-detail-actions"><button type="button" class="primary" data-detail-tab="experience">Minha experiência</button><a href="${a?.url||"https://anilist.co/anime/"+id}" target="_blank" rel="noopener">Abrir no AniList ↗</a></div>
+      <div class="anime-detail-refresh"><button type="button" class="anime-refresh" data-refresh-anime="${id}">↻ Atualizar dados deste anime</button><span class="anime-refresh-status" id="anime-refresh-status" role="status"></span></div></div>
+      <aside class="anime-progress-card"><span>Meu progresso</span><strong>${progress}${total?` <small>/ ${total}</small>`:""}</strong><div class="anime-progress-track"><i style="width:${progressPct}%"></i></div><small>${total?`${progressPct}% concluído`:`${progress} episódio(s) registrados`}</small></aside>
+    </div></header>
+   <div class="db"><div class="detail-tabs" role="tablist" aria-label="Seções do anime"><button type="button" data-detail-tab="overview" aria-selected="true">Visão geral</button><button type="button" data-detail-tab="themes" aria-selected="false">OPs & EDs</button><button type="button" data-detail-tab="experience" aria-selected="false">Minha experiência</button><button type="button" data-detail-tab="diary" aria-selected="false">Diário</button><button type="button" data-detail-tab="reviews" aria-selected="false">Resenhas</button></div>
+   <section id="detail-overview"><div id="overview-content"></div></section>
+   <section id="detail-themes" class="hidden"><div id="themes" class="msg">Carregando músicas e comentários salvos…</div></section>
    <section id="detail-experience" class="hidden"><div id="experience-content" class="msg">Carregando…</div></section>
    <section id="detail-diary" class="hidden"><div id="diary-content" class="msg">Carregando diário…</div></section>
    <section id="detail-reviews" class="hidden"><div id="review-content" class="msg">Abra esta aba para gerar ou revisar uma resenha.</div></section></div>`;
-  if(!d.open)d.showModal();
-  if(fullscreen||wasFullscreen)d.classList.add("fullscreen");else d.classList.remove("fullscreen");
-  const modeControl=d.querySelector("[data-dialog-mode]");
-  if(modeControl){
-    const expanded=d.classList.contains("fullscreen");
-    modeControl.textContent=expanded?"↙":"⛶";
-    modeControl.setAttribute("aria-label",expanded?"Voltar à janela compacta":"Expandir para tela cheia");
-    modeControl.title=expanded?"Voltar à janela compacta":"Expandir para tela cheia";
-  }
+  renderAnimeOverview(id,note);
+  d.classList.add("is-open","fullscreen");
+  if(!String(a?.description||"").trim())loadAnimeSynopsis(id);
   let apiAvailable=false;
   try{
     const th=await fetchThemes(id);apiAvailable=true;
@@ -61,6 +66,53 @@ async function openAnime(id,{fullscreen=false,fromUrl=false}={}){
   loadDiary(id);loadExperience(id);
 }
 
+
+async function loadAnimeSynopsis(id){
+  const target=$("anime-synopsis-text");
+  if(!target||activeDiaryAnime!==id)return;
+  try{
+    const query=`query($id:Int){Media(id:$id,type:ANIME){id description(asHtml:false)}}`;
+    const response=await fetch("https://graphql.anilist.co",{
+      method:"POST",
+      headers:{"Content-Type":"application/json",Accept:"application/json"},
+      body:JSON.stringify({query,variables:{id:Number(id) }})
+    });
+    const payload=await response.json();
+    if(!response.ok||payload.errors?.length)throw new Error(payload.errors?.[0]?.message||`AniList HTTP ${response.status}`);
+    const description=String(payload.data?.Media?.description||"").trim();
+    const anime=byId(id);
+    if(anime)anime.description=description;
+    if(description){
+      try{
+        const cached=await hubFB.getAniListCache(OWNER_ANILIST_USERNAME);
+        if(cached?.items?.length){
+          const updated=cached.items.map(item=>Number(item.id)===Number(id)?{...item,description}:item);
+          await hubFB.saveAniListCache(OWNER_ANILIST_USERNAME,updated);
+        }
+      }catch(cacheError){console.warn("Não foi possível atualizar a sinopse no cache local",cacheError)}
+    }
+    const current=$("anime-synopsis-text");
+    if(activeDiaryAnime!==id||!current||!isAnimePageOpen())return;
+    current.textContent=description||"A sinopse não está disponível no AniList para este anime.";
+  }catch(error){
+    console.warn("Falha ao carregar a sinopse do AniList",error);
+    const current=$("anime-synopsis-text");
+    if(activeDiaryAnime===id&&current&&isAnimePageOpen())current.textContent="Não foi possível carregar a sinopse agora. Tente abrir este anime novamente mais tarde.";
+  }
+}
+
+function renderAnimeOverview(id,note={}){
+  const root=$("overview-content"),a=byId(id);if(!root||!a)return;
+  const synopsis=String(a.description||"").replace(/<br\s*\/?\s*>/gi," ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
+  const genres=Array.isArray(a.genres)?a.genres:[];
+  const meta=[a.format?`<div><span>Formato</span><strong>${esc(a.format.replaceAll("_"," "))}</strong></div>`:"",when(a)?`<div><span>Temporada</span><strong>${esc(when(a))}</strong></div>`:"",a.eps?`<div><span>Episódios</span><strong>${esc(a.eps)}</strong></div>`:"",a.studio?`<div><span>Estúdio</span><strong>${esc(a.studio)}</strong></div>`:""].filter(Boolean).join("");
+  const platforms=[...(Array.isArray(note.platforms)?note.platforms:[]),...(note.otherPlatform?[note.otherPlatform]:[])];
+  const personal=[note.language?({sub:"Legendado",dub:"Dublado",other:"Outro"}[note.language]||""):"",platforms.join(", "),note.provisionalScore!=null?`Nota provisória: ${esc(note.provisionalScore)}/100`:""].filter(Boolean);
+  root.innerHTML=`<div class="anime-overview-grid"><div class="anime-overview-main"><article class="anime-overview-panel anime-synopsis"><h2>Sobre o anime</h2><p id="anime-synopsis-text">${synopsis?esc(synopsis):"Carregando sinopse do AniList…"}</p>${genres.length?`<div class="anime-genre-list">${genres.map(g=>`<span>${esc(g)}</span>`).join("")}</div>`:""}</article>
+    <div class="anime-overview-shortcuts"><button type="button" data-detail-tab="themes"><span>♫</span><strong>OPs & EDs</strong><small>Temas musicais e avaliações</small></button><button type="button" data-detail-tab="diary"><span>▤</span><strong>Meu diário</strong><small>Registros dos episódios</small></button><button type="button" data-detail-tab="reviews"><span>✎</span><strong>Resenhas</strong><small>Textos e impressões</small></button></div></div>
+    <aside class="anime-overview-side"><article class="anime-overview-panel"><h2>Informações</h2><div class="anime-meta-list">${meta||"<span>Informações adicionais indisponíveis.</span>"}</div></article><article class="anime-overview-panel"><h2>Minha experiência</h2>${personal.length?`<p>${personal.map(esc).join(" · ")}</p>`:`<p class="anime-overview-muted">Você ainda não registrou detalhes da sua experiência com este anime.</p>`}<button type="button" class="anime-overview-link" data-detail-tab="experience">Ver minha experiência →</button></article></aside></div>`;
+}
+
 async function refreshOpenAnimeData(id,button){
   const status=$("anime-refresh-status");
   if(!button||button.disabled||activeDiaryAnime!==id)return;
@@ -90,7 +142,7 @@ async function refreshOpenAnimeData(id,button){
     const slugs=[...new Set([...themeList.map(t=>t.slug),...Object.keys(freshNote.themeComments||{}),...Object.values(PROVISIONAL_THEME_SLUGS),...previousScoreSlugs])];
     const freshScores=slugs.length?await hubFB.getSongScoresForAnime(id,slugs,{refresh:true}):{};
     const freshLogs=await hubFB.getLogs(id,{refresh:true});
-    if(activeDiaryAnime!==id||!$("dlg").open)return;
+    if(activeDiaryAnime!==id||!isAnimePageOpen())return;
     Object.keys(SONG_SCORES).filter(key=>key.startsWith(`${id}:`)).forEach(key=>delete SONG_SCORES[key]);
     Object.assign(SONG_SCORES,freshScores);
     renderThemeList(id,themeList,freshNote,!apiAvailable);
@@ -108,7 +160,7 @@ async function loadExperience(id){
   const root=$("experience-content");
   root.className="msg";root.textContent="Carregando informações…";
   try{
-    const data=await hubFB.getAnimeNote(id);if(activeDiaryAnime!==id||!$("dlg").open)return;
+    const data=await hubFB.getAnimeNote(id);if(activeDiaryAnime!==id||!isAnimePageOpen())return;
     const platforms=Array.isArray(data.platforms)?data.platforms:[];
     const languageLabel=({sub:"Legendado",dub:"Dublado",other:"Outro"})[data.language]||"Não informado";
     const currentScore = data.provisionalScore !== null && data.provisionalScore !== undefined && Number.isFinite(Number(data.provisionalScore))
@@ -259,7 +311,7 @@ function renderDiaryEntries(id,logs,editable=false){
 async function loadDiary(id){
   activeDiaryAnime=id;
   $("diary-content").className="msg";$("diary-content").textContent="Carregando diário…";
-  try{const logs=await hubFB.getLogs(id);if(activeDiaryAnime===id&&$("dlg").open){renderDiaryEntries(id,logs,!!fbUser);}}
+  try{const logs=await hubFB.getLogs(id);if(activeDiaryAnime===id&&isAnimePageOpen()){renderDiaryEntries(id,logs,!!fbUser);}}
   catch(err){$("diary-content").innerHTML=`<div class="msg err">Não consegui carregar o diário (${esc(err.code||err.message)}). Confira se a leitura pública está liberada nas regras do Firestore.</div>`}
 }
 

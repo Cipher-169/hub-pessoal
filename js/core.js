@@ -2,7 +2,7 @@
    CONTROLE DE VERSÃO:
    Sempre que modificar este arquivo incremente HUB_VERSION em +1.
    ===================================================================== */
-const HUB_VERSION = "24.6";
+const HUB_VERSION = "24.15";
 window.HUB_VERSION = HUB_VERSION;
 document.getElementById("project-version").textContent = `v${HUB_VERSION}`;
 
@@ -19,7 +19,7 @@ const SONG_SCORES = {
 
 const QUERY = `query($u:String){MediaListCollection(userName:$u,type:ANIME){lists{entries{
  status progress score(format:POINT_100)
- media{id siteUrl season seasonYear episodes status bannerImage coverImage{extraLarge large} title{romaji english}}}}}}`;
+ media{id siteUrl season seasonYear episodes status format averageScore description(asHtml:false) genres studios(isMain:true){nodes{name}} bannerImage coverImage{extraLarge large} title{romaji english}}}}}}`;
 const TIERS=[[100,"Masterpiece","#f2c46d"],[95,"Almost Perfect","#ff7a4d"],[90,"Excellent","#f5a63c"],[85,"Very Good","#7ac36a"],
  [80,"Good","#4aa8e0"],[75,"Decent","#98a2bd"],[70,"Average","#a89fb5"],[60,"Bad","#d98a3a"],[0,"Very Bad","#c0453f"]];
 const tier=s=>TIERS.find(t=>s>=t[0]);
@@ -46,12 +46,27 @@ function updateAnimeUrl(id,{method="replaceState",state={}}={}){
   if(id==null)url.searchParams.delete("anime");else url.searchParams.set("anime",String(id));
   history[method]({...history.state,...state},"",url);
 }
+function isAnimePageOpen(){
+  return $("dlg")?.classList.contains("is-open")===true;
+}
+function closeAnimePage({historyMode="back"}={}){
+  const page=$("dlg");
+  if(!page||!isAnimePageOpen())return;
+  const id=Number(window.activeDiaryAnime);
+  page.classList.remove("is-open","fullscreen");
+  if(getAnimeUrlId()!==id)return;
+  if(historyMode==="back"&&history.state?.hubAnimeId===id&&history.state?.hubAnimeDirect!==true){
+    history.back();
+  }else{
+    updateAnimeUrl(null,{method:"replaceState",state:{hubAnimeId:null,hubAnimeDirect:false,hubAnimeFullscreen:false,hubAnimeFromCompact:false,hubCompactAnime:null}});
+  }
+}
 function maybeOpenInitialAnime(){
   if(initialAnimeUrlHandled||!animes.length)return;
   const id=getAnimeUrlId();if(id==null)return;
   initialAnimeUrlHandled=true;
-  updateAnimeUrl(id,{state:{hubAnimeId:id,hubAnimeFullscreen:true,hubAnimeDirect:true,hubAnimeFromCompact:false}});
-  openAnime(id,{fullscreen:true,fromUrl:true});
+  updateAnimeUrl(id,{state:{hubAnimeId:id,hubAnimeFullscreen:true,hubAnimeDirect:true,hubAnimeFromCompact:false,hubCompactAnime:null}});
+  openAnime(id,{fromUrl:true});
 }
 const themeCache=new Map();
 const PROVISIONAL_THEME_SLUGS={OP:"provisional_op",ED:"provisional_ed"};
@@ -65,7 +80,8 @@ async function fetchList(user){
   j.data.MediaListCollection.lists.forEach(l=>l.entries.forEach(e=>{if(!seen.has(e.media.id))seen.set(e.media.id,e)}));
   return [...seen.values()].map(e=>({id:e.media.id,title:e.media.title.english||e.media.title.romaji,
     cover:e.media.coverImage.extraLarge||e.media.coverImage.large,banner:e.media.bannerImage,url:e.media.siteUrl,
-    season:e.media.season,year:e.media.seasonYear,eps:e.media.episodes,airing:e.media.status,
+    season:e.media.season,year:e.media.seasonYear,eps:e.media.episodes,airing:e.media.status,format:e.media.format,
+    averageScore:e.media.averageScore,description:e.media.description,genres:e.media.genres||[],studio:e.media.studios?.nodes?.[0]?.name||"",
     status:e.status,progress:e.progress,score:e.score}));
 }
 

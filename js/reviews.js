@@ -3,7 +3,7 @@ async function renderAnimeReviewPanel(animeId){
   const reviewRoot=$('review-content');if(!reviewRoot||activeDiaryAnime!==animeId)return;
   let note={},logs=[],refs=[],profile={},songScores={};
   try{[note,logs,refs,profile]=await Promise.all([hubFB.getAnimeNote(animeId),hubFB.getLogs(animeId),hubFB.getWritingStyleReferences(),hubFB.getWritingStyleProfile()]);}catch(err){console.warn('Review context load:',err);}
-  if(activeDiaryAnime!==animeId||!$('dlg').open)return;
+  if(activeDiaryAnime!==animeId||!isAnimePageOpen())return;
   const themeCatalog=Array.isArray(note.themeCatalog)?note.themeCatalog:[];
   const themeComments=note.themeComments&&typeof note.themeComments==='object'?note.themeComments:{};
   const knownThemeSlugs=new Set(themeCatalog.map(t=>t.slug));const commentOnlyThemes=Object.keys(themeComments).filter(slug=>!knownThemeSlugs.has(slug)).map(slug=>({slug,type:themeTypeFromSlug(slug)||'',title:isProvisionalThemeSlug(slug)?`${themeTypeFromSlug(slug)} provisória`:slug,artist:''}));const allThemeItems=[...themeCatalog,...commentOnlyThemes,...Object.entries(PROVISIONAL_THEME_SLUGS||{}).map(([kind,slug])=>({slug,type:kind,title:`${kind} provisória`,artist:''}))];
