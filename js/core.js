@@ -2,7 +2,7 @@
    CONTROLE DE VERSÃO:
    Sempre que modificar este arquivo incremente HUB_VERSION em +1.
    ===================================================================== */
-const HUB_VERSION = "24.15";
+const HUB_VERSION = "24.22";
 window.HUB_VERSION = HUB_VERSION;
 document.getElementById("project-version").textContent = `v${HUB_VERSION}`;
 
@@ -30,6 +30,96 @@ const $=id=>document.getElementById(id);
 const SEASONS={WINTER:"Winter",SPRING:"Spring",SUMMER:"Summer",FALL:"Fall"};
 const when=a=>[SEASONS[a.season],a.year].filter(Boolean).join(" ");
 const bg=u=>u?`style="background-image:url('${u}')"`:"";
+
+/* Progresso local independente do AniList. */
+const LOCAL_PROGRESS_DB="nexus-animes-local-progress";
+const LOCAL_PROGRESS_STORE="episodes";
+const LOCAL_PROGRESS_OUTBOX="anilist-outbox";
+let localProgressDBPromise=null;
+function openLocalProgressDB(){
+  if(localProgressDBPromise)return localProgressDBPromise;
+  localProgressDBPromise=new Promise((resolve,reject)=>{
+    if(!("indexedDB" in window)){reject(new Error("IndexedDB não está disponível neste navegador."));return;}
+    const request=indexedDB.open(LOCAL_PROGRESS_DB,2);
+    request.onupgradeneeded=()=>{
+      const db=request.result;
+      if(!db.objectStoreNames.contains(LOCAL_PROGRESS_STORE))db.createObjectStore(LOCAL_PROGRESS_STORE,{keyPath:"animeId"});
+      if(!db.objectStoreNames.contains(LOCAL_PROGRESS_OUTBOX))db.createObjectStore(LOCAL_PROGRESS_OUTBOX,{keyPath:"animeId"});
+    };
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error||new Error("Não foi possível abrir o armazenamento local."));
+  }).catch(error=>{localProgressDBPromise=null;throw error;});
+  return localProgressDBPromise;
+}
+async function getLocalEpisodeProgress(animeId,initialProgress=0){
+  const id=Number(animeId);
+  if(!Number.isSafeInteger(id)||id<=0)throw new Error("ID de anime inválido.");
+  const db=await openLocalProgressDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(LOCAL_PROGRESS_STORE,"readwrite"),store=tx.objectStore(LOCAL_PROGRESS_STORE);
+    const request=store.get(id);
+    request.onsuccess=()=>{
+      if(request.result){resolve(Number(request.result.progress)||0);return;}
+      const value=Math.max(0,Math.floor(Number(initialProgress)||0));
+      store.put({animeId:id,progress:value,createdAt:Date.now(),updatedAt:Date.now(),source:"anilist-initial"});
+      resolve(value);
+    };
+    request.onerror=()=>reject(request.error||new Error("Não foi possível ler o progresso local."));
+    tx.onabort=()=>reject(tx.error||new Error("Falha ao inicializar o progresso local."));
+  });
+}
+async function setLocalEpisodeProgress(animeId,progress){
+  const id=Number(animeId),value=Number(progress);
+  if(!Number.isSafeInteger(id)||id<=0)throw new Error("ID de anime inválido.");
+  if(!Number.isInteger(value)||value<0)throw new Error("O progresso precisa ser um número inteiro igual ou maior que zero.");
+  const db=await openLocalProgressDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction([LOCAL_PROGRESS_STORE,LOCAL_PROGRESS_OUTBOX],"readwrite"),store=tx.objectStore(LOCAL_PROGRESS_STORE),outbox=tx.objectStore(LOCAL_PROGRESS_OUTBOX);
+    const request=store.get(id);
+    request.onsuccess=()=>{
+      store.put({...request.result,animeId:id,progress:value,updatedAt:Date.now(),source:"local"});
+      const pendingRequest=outbox.get(id);
+      pendingRequest.onsuccess=()=>{
+        const pending=pendingRequest.result;
+        // O Hub nunca envia uma redução de progresso ao AniList. Uma intenção pendente maior é preservada.
+        outbox.put({animeId:id,progress:Math.max(value,Number(pending?.progress)||0),createdAt:pending?.createdAt||Date.now(),updatedAt:Date.now(),attempts:Number(pending?.attempts)||0});
+      };
+    };
+    tx.oncomplete=()=>{resolve(value);window.dispatchEvent(new CustomEvent("local-progress-queued",{detail:{animeId:id,progress:value}}));};
+    tx.onerror=()=>reject(tx.error||new Error("Não foi possível salvar o progresso local."));
+    tx.onabort=()=>reject(tx.error||new Error("O salvamento do progresso local foi cancelado."));
+  });
+}
+async function getPendingAniListProgress(){
+  const db=await openLocalProgressDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(LOCAL_PROGRESS_OUTBOX,"readonly"),request=tx.objectStore(LOCAL_PROGRESS_OUTBOX).getAll();
+    request.onsuccess=()=>resolve((request.result||[]).sort((a,b)=>a.createdAt-b.createdAt));
+    request.onerror=()=>reject(request.error||new Error("Não foi possível consultar a fila do AniList."));
+  });
+}
+async function removePendingAniListProgress(animeId,expectedProgress){
+  const id=Number(animeId),db=await openLocalProgressDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(LOCAL_PROGRESS_OUTBOX,"readwrite"),store=tx.objectStore(LOCAL_PROGRESS_OUTBOX),request=store.get(id);
+    request.onsuccess=()=>{const row=request.result;if(row&&Number(row.progress)<=Number(expectedProgress))store.delete(id);};
+    tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error("Não foi possível atualizar a fila do AniList."));
+  });
+}
+async function recordAniListProgressAttempt(animeId,error){
+  const id=Number(animeId),db=await openLocalProgressDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(LOCAL_PROGRESS_OUTBOX,"readwrite"),store=tx.objectStore(LOCAL_PROGRESS_OUTBOX),request=store.get(id);
+    request.onsuccess=()=>{if(request.result){const row=request.result;row.attempts=(Number(row.attempts)||0)+1;row.lastError=String(error||"sync").slice(0,240);row.lastAttemptAt=Date.now();store.put(row);}};
+    tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error("Não foi possível registrar a tentativa de sincronização."));
+  });
+}
+window.getLocalEpisodeProgress=getLocalEpisodeProgress;
+window.setLocalEpisodeProgress=setLocalEpisodeProgress;
+window.getPendingAniListProgress=getPendingAniListProgress;
+window.removePendingAniListProgress=removePendingAniListProgress;
+window.recordAniListProgressAttempt=recordAniListProgressAttempt;
+
 
 let animes=[],tab="now",fbUser=null,fbErr=null,loadingCatalog=false,statsLoading=false,rankingLoading=false;
 const ANILIST_CALLBACK_CODES=new Set(["connected","denied","invalid_callback","invalid_state","token_error","verification_error","configuration_error"]);

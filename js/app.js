@@ -1,40 +1,169 @@
+window.addEventListener("local-progress-queued",event=>{
+  const detail=event.detail||{},card=document.querySelector(`[data-local-progress-card][data-anime-id="${Number(detail.animeId)}"]`);
+  const note=card?.querySelector("[data-local-progress-note]");
+  if(note)note.textContent="Salvo neste dispositivo · aguardando sincronização com AniList";
+  if(navigator.onLine&&fbUser&&window.hubFB?.syncAniListProgress)window.hubFB.syncAniListProgress().catch(error=>console.warn("A fila de progresso será retomada automaticamente",error));
+});
+window.addEventListener("anilist-progress-sync-updated",event=>{
+  const detail=event.detail||{},card=document.querySelector(`[data-local-progress-card][data-anime-id="${Number(detail.animeId)}"]`);
+  const note=card?.querySelector("[data-local-progress-note]");
+  if(note)note.textContent=detail.changed?`Progresso atualizado no AniList · ${detail.progress} episódio(s)`: `AniList já estava atualizado · ${detail.progress} episódio(s)`;
+  const anime=byId(Number(detail.animeId));
+  if(anime){anime.progress=Math.max(Number(anime.progress)||0,Number(detail.progress)||0);const remoteValue=card?.querySelector(".progress-source:first-child strong");if(remoteValue){const total=Number(anime.eps)||0;remoteValue.innerHTML=`${anime.progress}${total?` <small>/ ${total}</small>`:""}`;}if(window.hubFB?.saveAniListCache)window.hubFB.saveAniListCache(OWNER_ANILIST_USERNAME,animes).catch(error=>console.warn("Não foi possível atualizar o cache do progresso AniList",error));}
+});
+
 function formatSyncTime(value){
   if(!value)return "Ainda não sincronizado";
   const date=value instanceof Date?value:new Date(value);
   return Number.isNaN(date.getTime())?"Última sincronização desconhecida":`Última sincronização: ${date.toLocaleString("pt-BR")}`;
 }
+let imageCacheInProgress=false;
+let automaticSyncPromise=null;
+function setNetworkState(state,detail=""){
+  const indicator=$("network-indicator");
+  if(!indicator)return;
+  const labels={online:"Online",offline:"Offline",syncing:"Sincronizando"};
+  indicator.dataset.state=state;
+  indicator.querySelector(".network-label").textContent=labels[state]||"Conexão";
+  indicator.title=detail||({online:"Conexão disponível",offline:"Sem conexão com a internet",syncing:"Atualizando os dados para uso offline"}[state]||"");
+  indicator.setAttribute("aria-label",`${labels[state]||"Conexão"}. ${indicator.title}`);
+}
+function refreshNetworkState(){
+  if(!navigator.onLine)setNetworkState("offline");
+  else if(imageCacheInProgress||loadingCatalog)setNetworkState("syncing");
+  else setNetworkState("online");
+}
+function requestOfflineImageCache(items){
+  if(!Array.isArray(items)||!items.length||!('serviceWorker' in navigator)||!navigator.onLine)return;
+  const urls=[...new Set(items.flatMap(anime=>[anime.cover,anime.banner]).filter(url=>{
+    if(typeof url!=="string"||!url.startsWith("https://"))return false;
+    try{const host=new URL(url).hostname;return host==="anilist.co"||host.endsWith(".anilist.co");}catch(_){return false;}
+  }))];
+  if(!urls.length)return;
+  navigator.serviceWorker.ready.then(reg=>{
+    const worker=reg.active||navigator.serviceWorker.controller;
+    worker?.postMessage({type:"CACHE_ANIME_IMAGES",urls});
+  }).catch(error=>console.warn("Não foi possível preparar as imagens offline",error));
+}
+
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.addEventListener("message",event=>{
+    const data=event.data||{};
+    if(data.type==="ANIME_IMAGE_CACHE_STARTED"){
+      imageCacheInProgress=true;refreshNetworkState();
+      $("sync-status").textContent=`Preparando imagens offline: 0/${data.total}`;
+    }else if(data.type==="ANIME_IMAGE_CACHE_PROGRESS"){
+      $("sync-status").textContent=`Preparando imagens offline: ${data.completed}/${data.total}`;
+    }else if(data.type==="ANIME_IMAGE_CACHE_DONE"){
+      imageCacheInProgress=false;
+      $("sync-status").textContent=`Imagens offline verificadas: ${data.total-data.failed}/${data.total} disponíveis neste dispositivo`;
+      refreshNetworkState();
+    }
+  });
+}
+
+async function requestPersistentStorage(){
+  try{
+    if(navigator.storage?.persist){
+      const persisted=await navigator.storage.persist();
+      if(!persisted)console.info("O navegador não concedeu armazenamento persistente; os dados continuam salvos localmente, sujeitos às políticas de espaço do dispositivo.");
+    }
+  }catch(error){console.warn("Não foi possível solicitar armazenamento persistente",error)}
+}
+
 async function performAniListSync(user){
+  if(!navigator.onLine)throw new Error("O dispositivo está offline.");
+  setNetworkState("syncing","Atualizando coleção do AniList");
   $("sync-status").textContent="Sincronizando com o AniList…";
   const fresh=await fetchList(user);
   await hubFB.saveAniListCache(user,fresh);
   renderCatalog(fresh,user,"Catálogo atualizado e armazenado neste dispositivo");
-  const now=new Date();$("sync-status").textContent=`${formatSyncTime(now)} · ${fresh.length} animes`;
+  const now=Date.now();
+  $("sync-status").textContent=`${formatSyncTime(now)} · ${fresh.length} animes · preparando imagens para uso offline`;
+  requestOfflineImageCache(fresh);
   return fresh;
 }
 async function load({sync=false}={}){
   const user=OWNER_ANILIST_USERNAME;if(loadingCatalog)return;
   loadingCatalog=true;
   const button=$("load");button.disabled=true;
+  if(navigator.onLine)setNetworkState("syncing","Verificando e atualizando a coleção");
+  else setNetworkState("offline");
   try{
-    if(!sync){
-      const cached=await hubFB.getAniListCache(user).catch(()=>null);
-      if(cached?.items?.length){
-        renderCatalog(cached.items,user,"Catálogo carregado do cache local");
-        const last=Number(cached.savedAt)||0,stale=!last||(Date.now()-last)>=SYNC_INTERVAL_MS;
-        $("sync-status").textContent=`${formatSyncTime(last||null)} · ${cached.items.length} animes${stale?" · atualização necessária":" · cache válido por até 24h"}`;
-        if(!stale)return;
+    const cached=await hubFB.getAniListCache(user).catch(()=>null);
+    if(cached?.items?.length){
+      renderCatalog(cached.items,user,"Catálogo carregado do cache local");
+      const last=Number(cached.savedAt)||0;
+      const stale=!last||(Date.now()-last)>=SYNC_INTERVAL_MS;
+      $("sync-status").textContent=`${formatSyncTime(last||null)} · ${cached.items.length} animes${stale?" · atualização necessária":" · cache válido por até 24h"}`;
+      if(navigator.onLine)requestOfflineImageCache(cached.items);
+      if(!sync&&(!stale||!navigator.onLine)){
+        if(!navigator.onLine)$("sync-status").textContent=`${formatSyncTime(last||null)} · ${cached.items.length} animes · disponível offline`;
+        return;
       }
+    }else if(!navigator.onLine){
+      $("sub").textContent="";$("view").innerHTML='<div class="msg err">Este dispositivo está offline e ainda não possui uma cópia local da coleção. Conecte-se à internet para carregar os animes.</div>';
+      $("sync-status").textContent="Coleção ainda não disponível neste dispositivo.";
+      return;
+    }
+    if(!navigator.onLine){
+      $("sync-status").textContent="Sem conexão. Os dados locais foram preservados.";
+      return;
     }
     await performAniListSync(user);
   }catch(e){
     if(animes.length){$("sub").textContent=`Não foi possível sincronizar com o AniList. Exibindo os ${animes.length} animes já carregados. (${e.message})`;$("sync-status").textContent="Catálogo local preservado; sincronização indisponível.";}
     else{$("sub").textContent="";$("view").innerHTML=`<div class="msg err">Não consegui carregar "${esc(user)}": ${esc(e.message)}. Confira se o perfil é público.</div>`;}
-  }finally{loadingCatalog=false;button.disabled=false;}
+  }finally{
+    loadingCatalog=false;button.disabled=false;refreshNetworkState();
+  }
+}
+function scheduleAutomaticSync({force=false}={}){
+  if(!navigator.onLine||automaticSyncPromise)return automaticSyncPromise;
+  automaticSyncPromise=(async()=>{
+    try{
+      await load({sync:force});
+      if(fbUser&&window.hubFB?.prepareOfflineData){
+        await window.hubFB.prepareOfflineData().catch(error=>console.warn("Falha ao atualizar os dados pessoais offline",error));
+      }
+    }finally{automaticSyncPromise=null;refreshNetworkState();}
+  })();
+  return automaticSyncPromise;
+}
+window.addEventListener("online",()=>{
+  setNetworkState("syncing","Conexão recuperada; atualizando os dados");
+  scheduleAutomaticSync({force:true});
+});
+window.addEventListener("offline",()=>{
+  imageCacheInProgress=false;setNetworkState("offline");
+  $("sync-status").textContent="Sem conexão. Os dados já armazenados continuam disponíveis.";
+});
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible"&&navigator.onLine)scheduleAutomaticSync({force:false});
+});
+window.addEventListener("focus",()=>{
+  if(navigator.onLine)scheduleAutomaticSync({force:false});
+});
+setNetworkState(navigator.onLine?"online":"offline");
+setInterval(()=>{
+  if(document.visibilityState==="visible"&&navigator.onLine)scheduleAutomaticSync({force:false});
+},30*60*1000);
+
+function closeMobileMoreMenu(){
+  const menu=$("mobile-more-menu"),backdrop=$("mobile-more-backdrop"),toggle=$("mobile-more-toggle");
+  menu?.classList.add("hidden");backdrop?.classList.add("hidden");toggle?.setAttribute("aria-expanded","false");
 }
 document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;
   // Fecha a página do anime ao navegar para outra área do Hub.
   closeAnimePage({historyMode:"replace"});
-  document.querySelectorAll("[data-tab]").forEach(x=>x.setAttribute("aria-selected",String(x===b)));if(animes.length||["stats","ranking","writing-style","settings"].includes(tab))render()}));
+  document.querySelectorAll("[data-tab]").forEach(x=>x.setAttribute("aria-selected",String(x.dataset.tab===tab)));
+  closeMobileMoreMenu();
+  if(animes.length||["stats","ranking","writing-style","settings"].includes(tab))render()}));
+$("mobile-more-toggle")?.addEventListener("click",()=>{
+  const menu=$("mobile-more-menu"),backdrop=$("mobile-more-backdrop"),toggle=$("mobile-more-toggle"),opening=menu.classList.contains("hidden");
+  menu.classList.toggle("hidden",!opening);backdrop.classList.toggle("hidden",!opening);toggle.setAttribute("aria-expanded",String(opening));
+});
+$("mobile-more-backdrop")?.addEventListener("click",closeMobileMoreMenu);
 ["search-query", "type", "year", "season", "limit"].forEach(id => {
   const el = $(id);
   if (!el) return;
@@ -181,6 +310,29 @@ $("login").addEventListener("click",()=>{
   (fbUser?hubFB.logout():hubFB.login()).catch(err=>alert("Não foi possível entrar: "+err.code));
 });
 document.addEventListener("click",async e=>{
+  const localProgressButton=e.target.closest("[data-local-progress-step]");
+  if(localProgressButton){
+    const card=localProgressButton.closest("[data-local-progress-card]");
+    const animeId=Number(card?.dataset.animeId);
+    if(!animeId)return;
+    const anime=byId(animeId);
+    localProgressButton.disabled=true;
+    try{
+      const current=await getLocalEpisodeProgress(animeId,Number(anime?.progress)||0);
+      const next=Math.max(0,current+Number(localProgressButton.dataset.localProgressStep));
+      await setLocalEpisodeProgress(animeId,next);
+      updateLocalProgressUI(animeId,next);
+    }catch(error){
+      console.error("Falha ao atualizar o contador local",error);
+      const note=card.querySelector("[data-local-progress-note]");
+      if(note)note.textContent="Não foi possível salvar neste dispositivo. Tente novamente.";
+    }finally{
+      if(localProgressButton.isConnected)localProgressButton.disabled=false;
+      const down=card.querySelector('[data-local-progress-step="-1"]');
+      if(down){const value=Number(card.querySelector("[data-local-progress-value]")?.textContent?.split("/")[0])||0;down.disabled=value<=0;}
+    }
+    return;
+  }
   if(e.target.closest("[data-upcoming-retry]")){e.preventDefault();loadUpcomingEpisodes({force:true});return;}
   const calendarPickerMenus=document.querySelectorAll("#diary-calendar .calendar-picker-menu");
   if(!e.target.closest(".calendar-picker"))calendarPickerMenus.forEach(m=>m.classList.add("hidden"));
@@ -307,3 +459,5 @@ $("import-data").addEventListener("click",()=>{
   if(!fbUser){alert("Entre com Google antes de importar um backup.");return}
   $("import-file").click();
 });
+
+requestPersistentStorage();

@@ -12,7 +12,12 @@ async function openAnime(id,{fromUrl=false}={}){
     ? `<span class="tier provisional-rating-badge" style="--c:var(--gold)">${esc(headerProvisionalScore)} <small>Provisória</small></span>`
     : (note?.provisionalTier ? `<span class="tier provisional-rating-badge" style="--c:var(--gold)">${esc(note.provisionalTier)} <small>Provisória antiga</small></span>` : '');
 
-  const progress=Number(a?.progress)||0,total=Number(a?.eps)||0,progressPct=total?Math.min(100,Math.round(progress/total*100)):0;
+  const progress=Number(a?.progress)||0,total=Number(a?.eps)||0;
+  let localProgress=progress;
+  try{localProgress=await getLocalEpisodeProgress(id,progress)}catch(error){console.warn("Não foi possível carregar o contador local",error)}
+  let progressPending=false;
+  try{progressPending=(await getPendingAniListProgress()).some(row=>Number(row.animeId)===Number(id));}catch(error){console.warn("Não foi possível consultar a fila de progresso do AniList",error)}
+  const progressNote=progressPending?"Aguardando sincronização com AniList":"Sincronização automática ativa quando conectado";
   const statusLabels={CURRENT:"Assistindo",REPEATING:"Reassistindo",COMPLETED:"Concluído",PAUSED:"Pausado",DROPPED:"Abandonado",PLANNING:"Planejado"};
   const statusLabel=statusLabels[a?.status]||"Na biblioteca";
   d.innerHTML=`<header class="anime-detail-hero" ${bg(a?.banner||a?.cover)}>
@@ -22,7 +27,14 @@ async function openAnime(id,{fromUrl=false}={}){
       <h1>${esc(a?.title||"Anime "+id)}</h1><div class="anime-detail-ratings">${a?.averageScore?`<span>★ ${Number(a.averageScore/10).toFixed(1)} <small>AniList</small></span>`:""}${a?.score?`<span>Minha nota: ${Number(a.score/10).toFixed(1)}/10</span>`:""}${provBadge}</div>
       <div class="anime-detail-actions"><button type="button" class="primary" data-detail-tab="experience">Minha experiência</button><a href="${a?.url||"https://anilist.co/anime/"+id}" target="_blank" rel="noopener">Abrir no AniList ↗</a></div>
       <div class="anime-detail-refresh"><button type="button" class="anime-refresh" data-refresh-anime="${id}">↻ Atualizar dados deste anime</button><span class="anime-refresh-status" id="anime-refresh-status" role="status"></span></div></div>
-      <aside class="anime-progress-card"><span>Meu progresso</span><strong>${progress}${total?` <small>/ ${total}</small>`:""}</strong><div class="anime-progress-track"><i style="width:${progressPct}%"></i></div><small>${total?`${progressPct}% concluído`:`${progress} episódio(s) registrados`}</small></aside>
+      <aside class="anime-progress-card" data-local-progress-card data-anime-id="${Number(id)}">
+        <div class="progress-source"><span>Progresso AniList</span><strong>${progress}${total?` <small>/ ${total}</small>`:""}</strong><small>Progresso oficial da sua lista</small></div>
+        <div class="progress-source local-progress-source"><span>Contador local do Hub</span><strong data-local-progress-value>${localProgress}${total?` <small>/ ${total}</small>`:""}</strong>
+          <div class="anime-progress-track"><i data-local-progress-bar style="width:${total?Math.min(100,Math.round(localProgress/total*100)):0}%"></i></div>
+          <div class="local-progress-actions"><button type="button" data-local-progress-step="-1" aria-label="Diminuir episódios assistidos" ${localProgress<=0?"disabled":""}>−</button><button type="button" data-local-progress-step="1">+1 episódio</button></div>
+          <small data-local-progress-note>${progressNote}</small>
+        </div>
+      </aside>
     </div></header>
    <div class="db"><div class="detail-tabs" role="tablist" aria-label="Seções do anime"><button type="button" data-detail-tab="overview" aria-selected="true">Visão geral</button><button type="button" data-detail-tab="themes" aria-selected="false">OPs & EDs</button><button type="button" data-detail-tab="experience" aria-selected="false">Minha experiência</button><button type="button" data-detail-tab="diary" aria-selected="false">Diário</button><button type="button" data-detail-tab="reviews" aria-selected="false">Resenhas</button></div>
    <section id="detail-overview"><div id="overview-content"></div></section>
@@ -70,6 +82,11 @@ async function openAnime(id,{fromUrl=false}={}){
 async function loadAnimeSynopsis(id){
   const target=$("anime-synopsis-text");
   if(!target||activeDiaryAnime!==id)return;
+  if(!navigator.onLine){
+    const anime=byId(id);
+    target.textContent=String(anime?.description||"").trim()||"Sinopse ainda não armazenada neste dispositivo.";
+    return;
+  }
   try{
     const query=`query($id:Int){Media(id:$id,type:ANIME){id description(asHtml:false)}}`;
     const response=await fetch("https://graphql.anilist.co",{
@@ -266,6 +283,7 @@ async function loadExperience(id){
   }catch(err){root.className="";root.innerHTML=`<div class="msg err">Não consegui carregar as informações (${esc(err.code||err.message)}).</div>`}
 }
 let activeDiaryAnime=null;window.activeDiaryAnime=null;window.addEventListener("diary-auth-refresh",()=>{if(activeDiaryAnime!=null){loadDiary(activeDiaryAnime);loadExperience(activeDiaryAnime)}});
+window.addEventListener("diary-sync-updated",()=>{if(activeDiaryAnime!=null&&isAnimePageOpen())loadDiary(activeDiaryAnime)});
 function localDateISO(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`}
 function diaryDate(value){
   if(!value)return "Esqueci a data";
@@ -284,8 +302,27 @@ function renderDiaryCalendar(value,monthOverride=null,yearOverride=null){
   calendar.innerHTML=`<div class="calendar-head"><button type="button" data-calendar-nav="-1" aria-label="Mês anterior">‹</button><div class="calendar-pickers"><div class="calendar-picker"><button type="button" class="calendar-picker-trigger" data-calendar-month-trigger aria-expanded="false">${monthNames[view.getMonth()].replace(/^./,c=>c.toUpperCase())}<span class="picker-chevron">⌄</span></button><div class="calendar-picker-menu calendar-month-menu hidden" data-calendar-month-menu>${monthNames.map((m,i)=>`<button type="button" data-calendar-month="${i}" class="${i===view.getMonth()?"active":""}">${m.replace(/^./,c=>c.toUpperCase())}</button>`).join("")}</div></div><div class="calendar-picker year-picker"><button type="button" class="calendar-picker-trigger" data-calendar-year-trigger aria-expanded="false">${view.getFullYear()}<span class="picker-chevron">⌄</span></button><div class="calendar-picker-menu calendar-year-menu hidden" data-calendar-year-menu>${years.map(y=>`<button type="button" data-calendar-year="${y}" class="${y===view.getFullYear()?"active":""}">${y}</button>`).join("")}</div></div></div><button type="button" data-calendar-nav="1" aria-label="Próximo mês">›</button></div><div class="calendar-weekdays">${["D","S","T","Q","Q","S","S"].map(x=>`<span>${x}</span>`).join("")}</div><div class="calendar-grid">${cells}</div><div class="calendar-foot"><button type="button" data-calendar-today>Hoje</button></div>`;
   calendar.dataset.viewMonth=String(view.getMonth());calendar.dataset.viewYear=String(view.getFullYear());
 }
-function renderDiaryEntries(id,logs,editable=false){
-  const a=byId(id),next=(a?.progress||0)+1;
+function updateLocalProgressUI(id,value){
+  const card=document.querySelector(`[data-local-progress-card][data-anime-id="${Number(id)}"]`);
+  if(!card)return;
+  const anime=byId(id),total=Number(anime?.eps)||0;
+  const valueNode=card.querySelector("[data-local-progress-value]");
+  if(valueNode)valueNode.innerHTML=`${value}${total?` <small>/ ${total}</small>`:""}`;
+  const bar=card.querySelector("[data-local-progress-bar]");
+  if(bar)bar.style.width=`${total?Math.min(100,Math.round(value/total*100)):0}%`;
+  const down=card.querySelector('[data-local-progress-step="-1"]');
+  if(down)down.disabled=value<=0;
+  const note=card.querySelector("[data-local-progress-note]");
+  if(note)note.textContent="Salvo neste dispositivo · aguardando sincronização com AniList";
+  const diaryInput=$("diary-episode");
+  if(diaryInput&&activeDiaryAnime===Number(id))diaryInput.value=String(value+1);
+}
+
+async function renderDiaryEntries(id,logs,editable=false){
+  const a=byId(id);
+  let localCount=Number(a?.progress)||0;
+  try{localCount=await getLocalEpisodeProgress(id,localCount)}catch(error){console.warn("Não foi possível consultar o contador local para o diário",error)}
+  const next=localCount+1;
   const sorted=[...logs].sort((x,y)=>String(y.watchedAt||"").localeCompare(String(x.watchedAt||""))||((y.createdAtMs||0)-(x.createdAtMs||0)));
   $("diary-content").className="";
   const form=editable?`<p class="diary-intro">Registre suas impressões episódio por episódio. Você pode adicionar mais de uma anotação ao mesmo episódio.</p>
@@ -296,7 +333,7 @@ function renderDiaryEntries(id,logs,editable=false){
     <button type="submit">Adicionar registro</button><span class="diary-status" id="diary-status" role="status"></span>
    </form>`:'<p class="diary-intro">Diário público de episódios e impressões.</p>';
   $("diary-content").innerHTML=form+`<h3 style="font:600 1.2rem var(--serif);margin:0 0 12px">Histórico <span class="meta">${sorted.length} registro(s)</span></h3>
-   <div class="diary-list">${sorted.length?sorted.map(log=>`<article class="diary-entry"><div class="diary-entry-head"><strong>Episódio ${Number(log.episode)||0}</strong><span class="meta">${diaryDate(log.watchedAt)}</span></div><p>${esc(log.comment)}</p>${editable?`<div class="diary-actions"><button type="button" data-edit-log="${esc(log.id)}">Editar</button><button type="button" data-delete-log="${esc(log.id)}">Excluir</button></div>`:""}</article>`).join(""):'<div class="msg">Ainda não há registros públicos para este anime.</div>'}</div>`;
+   <div class="diary-list">${sorted.length?sorted.map(log=>{const pending=log.syncStatus==="pending"||log.syncStatus==="syncing";return `<article class="diary-entry"><div class="diary-entry-head"><strong>Episódio ${Number(log.episode)||0}</strong><span class="meta">${diaryDate(log.watchedAt)}</span></div><span class="diary-sync-state ${pending?"is-pending":"is-synced"}">${pending?"Salvo neste dispositivo · aguardando sincronização":"Sincronizado"}</span><p>${esc(log.comment)}</p>${editable?`<div class="diary-actions"><button type="button" data-edit-log="${esc(log.id)}">Editar</button><button type="button" data-delete-log="${esc(log.id)}">Excluir</button></div>`:""}</article>`}).join(""):'<div class="msg">Ainda não há registros públicos para este anime.</div>'}</div>`;
   if(!editable)return;
   renderDiaryCalendar(localDateISO());
   const formEl=$("diary-form");
@@ -304,14 +341,19 @@ function renderDiaryEntries(id,logs,editable=false){
     ev.preventDefault();const status=$("diary-status"),episode=Number($("diary-episode").value),watchedAt=$("diary-forgot").getAttribute("aria-pressed")==="true"?"":$("diary-date").value,comment=$("diary-comment").value.trim();
     if(!Number.isInteger(episode)||episode<0||($("diary-forgot").getAttribute("aria-pressed")!=="true"&&!watchedAt)||!comment){status.textContent="Preencha episódio, data (ou marque Esqueci) e comentário.";return}
     const submit=formEl.querySelector('button[type="submit"]');submit.disabled=true;status.textContent="Salvando…";
-    try{await hubFB.addLog({animeId:id,episode,watchedAt,comment});await loadDiary(id);}
-    catch(err){status.textContent="Não foi possível salvar: "+(err.code||err.message);submit.disabled=false;}
+    try{
+      await hubFB.addLog({animeId:id,episode,watchedAt,comment});
+      status.textContent="Salvo neste dispositivo. A sincronização continuará automaticamente.";
+      const current=await getLocalEpisodeProgress(id,Number(byId(id)?.progress)||0);
+      if(episode>current){await setLocalEpisodeProgress(id,episode);updateLocalProgressUI(id,episode);}
+      await loadDiary(id);
+    }catch(err){status.textContent="Não foi possível salvar: "+(err.code||err.message);submit.disabled=false;}
   });
 }
 async function loadDiary(id){
   activeDiaryAnime=id;
   $("diary-content").className="msg";$("diary-content").textContent="Carregando diário…";
-  try{const logs=await hubFB.getLogs(id);if(activeDiaryAnime===id&&isAnimePageOpen()){renderDiaryEntries(id,logs,!!fbUser);}}
+  try{const logs=await hubFB.getLogs(id);if(activeDiaryAnime===id&&isAnimePageOpen()){await renderDiaryEntries(id,logs,!!fbUser);}}
   catch(err){$("diary-content").innerHTML=`<div class="msg err">Não consegui carregar o diário (${esc(err.code||err.message)}). Confira se a leitura pública está liberada nas regras do Firestore.</div>`}
 }
 

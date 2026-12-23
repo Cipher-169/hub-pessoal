@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b1020">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="description" content="NEXUS — seu espaço pessoal para acompanhar e organizar animes.">
 <title>NEXUS / ANIMES</title>
 <link rel="icon" href="favicon.ico" sizes="any">
@@ -67,6 +71,20 @@
     </div>
   </div>
 </div>
+<nav class="mobile-bottom-nav" aria-label="Navegação mobile">
+  <button type="button" data-tab="now" aria-selected="true"><span class="mobile-nav-icon" aria-hidden="true">⌂</span><span>Agora</span></button>
+  <button type="button" data-tab="panel" aria-selected="false"><span class="mobile-nav-icon" aria-hidden="true">▦</span><span>Painel</span></button>
+  <button type="button" data-tab="top" aria-selected="false"><span class="mobile-nav-icon" aria-hidden="true">★</span><span>Top</span></button>
+  <button type="button" data-tab="stats" aria-selected="false"><span class="mobile-nav-icon" aria-hidden="true">▥</span><span>Stats</span></button>
+  <button type="button" id="mobile-more-toggle" aria-expanded="false" aria-controls="mobile-more-menu"><span class="mobile-nav-icon" aria-hidden="true">•••</span><span>Mais</span></button>
+</nav>
+<div class="mobile-more-backdrop hidden" id="mobile-more-backdrop"></div>
+<div class="mobile-more-menu hidden" id="mobile-more-menu" aria-label="Mais seções">
+  <button type="button" data-tab="hall"><span aria-hidden="true">♫</span> Hall da fama OP e ED</button>
+  <button type="button" data-tab="ranking"><span aria-hidden="true">♪</span> Ranking musical</button>
+  <button type="button" data-tab="writing-style"><span aria-hidden="true">▤</span> Biblioteca de estilo</button>
+  <button type="button" data-tab="settings"><span aria-hidden="true">⚙</span> Configurações</button>
+</div>
 <main id="dlg" class="anime-page" aria-live="polite"></main>
 <dialog id="import-preview-dialog" aria-labelledby="import-preview-title"></dialog>
 
@@ -80,5 +98,13 @@
 <script src="js/writing-style.js"></script>
 <script src="js/reviews.js"></script>
 <script type="module" src="js/firebase.js"></script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./service-worker.js", { scope: "./" })
+      .catch(error => console.warn("Não foi possível registrar o modo PWA:", error));
+  });
+}
+</script>
 </body>
 </html>

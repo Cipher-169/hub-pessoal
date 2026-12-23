@@ -1,6 +1,6 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js";
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,onSnapshot,doc,setDoc,deleteDoc,deleteField,arrayUnion,serverTimestamp,Timestamp,addDoc,getDocs,getDoc,getDocFromServer,getDocsFromCache,getDocsFromServer,getDocFromCache,query,where,updateDoc,writeBatch,runTransaction} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,onSnapshot,doc,setDoc,deleteDoc,deleteField,arrayUnion,serverTimestamp,Timestamp,getDocs,getDoc,getDocFromServer,getDocsFromCache,getDocsFromServer,getDocFromCache,query,where,updateDoc,writeBatch,runTransaction} from "https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js";
 
 const app=initializeApp({
   apiKey:"AIzaSyCgHMZV_wIFOV4QuJi3bBRbu_iOXSJ1ahY",
@@ -13,21 +13,22 @@ const app=initializeApp({
 const auth=getAuth(app);
 const OWNER_UID=window.HUB_OWNER_UID;
 const ANILIST_WORKER_URL="https://hub-animes-api.world-testaocenter790.workers.dev";
-async function anilistWorkerRequest(path,method="GET"){
+async function anilistWorkerRequest(path,method="GET",body=null){
   requireOwner();
   const user=auth.currentUser;
   if(!user)throw new Error("Autenticação Firebase indisponível.");
   const idToken=await user.getIdToken();
   const response=await fetch(`${ANILIST_WORKER_URL}${path}`,{
     method,
-    headers:{Authorization:`Bearer ${idToken}`,Accept:"application/json"},
+    headers:{Authorization:`Bearer ${idToken}`,Accept:"application/json",...(body!==null?{"Content-Type":"application/json"}:{})},
+    ...(body!==null?{body:JSON.stringify(body)}:{}),
     cache:"no-store",
     credentials:"omit"
   });
   const raw=await response.text();let payload=null;
   if(raw){try{payload=JSON.parse(raw)}catch(err){payload=null}}
-  if(!response.ok)throw new Error(`Worker HTTP ${response.status}`);
-  if(payload&&payload.ok===false)throw new Error("O Worker recusou a operação.");
+  if(!response.ok)throw new Error(payload?.error||`Worker HTTP ${response.status}`);
+  if(payload&&payload.ok===false)throw new Error(payload.error||"O Worker recusou a operação.");
   return payload;
 }
 async function geminiWorkerRequest(path,payload){
@@ -59,6 +60,200 @@ const requireOwner=()=>{if(!isOwner())throw new Error("Somente a conta propriet�
 const notePath=animeId=>doc(db,"users",OWNER_UID,"animeNotes",String(animeId));
 const logsPath=()=>collection(db,"users",OWNER_UID,"episodeLogs");
 const noteCacheKey=id=>`note:${id}`,logsCacheKey=id=>`logs:${id}`;
+
+/* Diário offline: registros e fila próprios no IndexedDB, independentes do cache do Firestore. */
+const DIARY_DB_NAME="hub-animes-diary-offline-v1";
+const DIARY_DB_VERSION=1,DIARY_RECORDS="records",DIARY_OPERATIONS="operations";
+let diaryDbPromise=null,diarySyncPromise=null;
+function openDiaryDb(){
+  if(diaryDbPromise)return diaryDbPromise;
+  diaryDbPromise=new Promise((resolve,reject)=>{
+    if(!("indexedDB" in window)){reject(new Error("IndexedDB não está disponível."));return;}
+    const request=indexedDB.open(DIARY_DB_NAME,DIARY_DB_VERSION);
+    request.onupgradeneeded=()=>{
+      const database=request.result;
+      if(!database.objectStoreNames.contains(DIARY_RECORDS))database.createObjectStore(DIARY_RECORDS,{keyPath:"id"});
+      if(!database.objectStoreNames.contains(DIARY_OPERATIONS))database.createObjectStore(DIARY_OPERATIONS,{keyPath:"opId"});
+    };
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error||new Error("Não foi possível abrir o diário local."));
+  }).catch(error=>{diaryDbPromise=null;throw error;});
+  return diaryDbPromise;
+}
+function diaryTx(stores,mode,work){
+  return openDiaryDb().then(database=>new Promise((resolve,reject)=>{
+    const tx=database.transaction(stores,mode),api={};
+    stores.forEach(name=>api[name]=tx.objectStore(name));
+    try{work(api,tx)}catch(error){try{tx.abort()}catch(_){}reject(error);return;}
+    tx.oncomplete=()=>resolve(true);
+    tx.onerror=()=>reject(tx.error||new Error("Falha ao acessar o diário local."));
+    tx.onabort=()=>reject(tx.error||new Error("Operação local cancelada."));
+  }));
+}
+function diaryGet(store,key){
+  return openDiaryDb().then(database=>new Promise((resolve,reject)=>{
+    const request=database.transaction(store,"readonly").objectStore(store).get(key);
+    request.onsuccess=()=>resolve(request.result||null);
+    request.onerror=()=>reject(request.error);
+  }));
+}
+function diaryGetAll(store){
+  return openDiaryDb().then(database=>new Promise((resolve,reject)=>{
+    const request=database.transaction(store,"readonly").objectStore(store).getAll();
+    request.onsuccess=()=>resolve(request.result||[]);
+    request.onerror=()=>reject(request.error);
+  }));
+}
+function stableDiaryId(){
+  if(window.crypto?.randomUUID)return window.crypto.randomUUID();
+  const bytes=new Uint8Array(16);window.crypto.getRandomValues(bytes);
+  return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+}
+const diaryOperationId=id=>`episode-log:${id}`;
+async function saveDiaryLocal(record,operationType){
+  const opId=diaryOperationId(record.id);
+  await diaryTx([DIARY_RECORDS,DIARY_OPERATIONS],"readwrite",stores=>{
+    const request=stores[DIARY_OPERATIONS].get(opId);
+    request.onsuccess=()=>{
+      const old=request.result;
+      stores[DIARY_RECORDS].put({...record,syncStatus:"pending",updatedLocalAt:Date.now()});
+      stores[DIARY_OPERATIONS].put({
+        opId,recordId:record.id,animeId:Number(record.animeId),episode:Number(record.episode),
+        watchedAt:String(record.watchedAt||""),comment:String(record.comment||""),
+        operationType:old?.operationType==="create"?"create":operationType,
+        createdAt:old?.createdAt||Date.now(),syncState:"pending",revision:(old?.revision||0)+1
+      });
+    };
+  });
+}
+async function updateDiaryLocal(id,changes){
+  const opId=diaryOperationId(id);
+  await diaryTx([DIARY_RECORDS,DIARY_OPERATIONS],"readwrite",stores=>{
+    const request=stores[DIARY_RECORDS].get(id);
+    request.onsuccess=()=>{
+      const current=request.result;
+      if(!current||current.syncStatus==="pending-delete"){txAbortDiary(stores);return;}
+      const updated={...current,...changes,syncStatus:"pending",updatedLocalAt:Date.now()};
+      stores[DIARY_RECORDS].put(updated);
+      const opRequest=stores[DIARY_OPERATIONS].get(opId);
+      opRequest.onsuccess=()=>{
+        const op=opRequest.result;
+        stores[DIARY_OPERATIONS].put({
+          opId,recordId:id,animeId:Number(updated.animeId),episode:Number(updated.episode),
+          watchedAt:String(updated.watchedAt||""),comment:String(updated.comment||""),
+          operationType:op?.operationType==="create"?"create":"update",
+          createdAt:op?.createdAt||Date.now(),syncState:op?.syncState==="syncing"?"syncing":"pending",
+          revision:(op?.revision||0)+1
+        });
+      };
+    };
+  });
+}
+function txAbortDiary(stores){
+  const store=stores[DIARY_RECORDS];
+  try{store.transaction.abort()}catch(_){}
+}
+async function removeDiaryLocal(id){
+  const opId=diaryOperationId(id);
+  await diaryTx([DIARY_RECORDS,DIARY_OPERATIONS],"readwrite",stores=>{
+    const opRequest=stores[DIARY_OPERATIONS].get(opId);
+    opRequest.onsuccess=()=>{
+      const op=opRequest.result;
+      if(op?.operationType==="create"&&op.syncState!=="syncing"){
+        stores[DIARY_OPERATIONS].delete(opId);stores[DIARY_RECORDS].delete(id);
+      }else{
+        const recordRequest=stores[DIARY_RECORDS].get(id);
+        recordRequest.onsuccess=()=>{
+          const record=recordRequest.result;
+          if(record){
+            stores[DIARY_RECORDS].put({...record,syncStatus:"pending-delete",updatedLocalAt:Date.now()});
+            stores[DIARY_OPERATIONS].put({
+              opId,recordId:id,animeId:Number(record.animeId),episode:Number(record.episode),
+              watchedAt:String(record.watchedAt||""),comment:String(record.comment||""),
+              operationType:"delete",createdAt:op?.createdAt||Date.now(),
+              syncState:op?.syncState==="syncing"?"syncing":"pending",revision:(op?.revision||0)+1
+            });
+          }else stores[DIARY_OPERATIONS].delete(opId);
+        };
+      }
+    };
+  });
+}
+async function mergeDiaryRecords(animeId,remoteLogs,includeSyncedLocal=true){
+  const local=(await diaryGetAll(DIARY_RECORDS)).filter(row=>Number(row.animeId)===Number(animeId));
+  const merged=new Map((remoteLogs||[]).map(row=>[row.id,{...row,syncStatus:"synced"}]));
+  for(const row of local){
+    if(row.syncStatus==="pending-delete"){merged.delete(row.id);continue;}
+    if(row.syncStatus==="pending"||row.syncStatus==="syncing")merged.set(row.id,row);
+    else if(merged.has(row.id))merged.set(row.id,{...row,...merged.get(row.id),syncStatus:"synced"});
+    else if(includeSyncedLocal)merged.set(row.id,row);
+  }
+  return [...merged.values()];
+}
+async function syncDiaryQueue(){
+  if(diarySyncPromise)return diarySyncPromise;
+  if(!navigator.onLine||auth.currentUser?.uid!==OWNER_UID)return {synced:0,pending:true};
+  let needsAnotherPass=false;
+  diarySyncPromise=(async()=>{
+    let synced=0;
+    const operations=(await diaryGetAll(DIARY_OPERATIONS)).sort((a,b)=>a.createdAt-b.createdAt);
+    for(const initial of operations){
+      if(!navigator.onLine)break;
+      const current=await diaryGet(DIARY_OPERATIONS,initial.opId);
+      if(!current||current.revision!==initial.revision)continue;
+      await diaryTx([DIARY_OPERATIONS],"readwrite",stores=>{
+        const request=stores[DIARY_OPERATIONS].get(current.opId);
+        request.onsuccess=()=>{
+          const latest=request.result;
+          if(latest&&latest.revision===current.revision){latest.syncState="syncing";stores[DIARY_OPERATIONS].put(latest);}
+        };
+      });
+      const sending=await diaryGet(DIARY_OPERATIONS,current.opId);
+      if(!sending||sending.revision!==current.revision)continue;
+      try{
+        const ref=doc(db,"users",OWNER_UID,"episodeLogs",sending.recordId);
+        if(sending.operationType==="delete")await deleteDoc(ref);
+        else{
+          const payload={animeId:Number(sending.animeId),episode:Number(sending.episode),watchedAt:String(sending.watchedAt||""),comment:String(sending.comment||""),updatedAt:serverTimestamp()};
+          if(sending.operationType==="create")payload.createdAt=serverTimestamp();
+          await setDoc(ref,payload,{merge:sending.operationType!=="create"});
+        }
+        await diaryTx([DIARY_RECORDS,DIARY_OPERATIONS],"readwrite",stores=>{
+          const check=stores[DIARY_OPERATIONS].get(sending.opId);
+          check.onsuccess=()=>{
+            const latest=check.result;
+            if(!latest||latest.revision!==sending.revision)return;
+            stores[DIARY_OPERATIONS].delete(sending.opId);
+            if(sending.operationType==="delete")stores[DIARY_RECORDS].delete(sending.recordId);
+            else{
+              const recordRequest=stores[DIARY_RECORDS].get(sending.recordId);
+              recordRequest.onsuccess=()=>{if(recordRequest.result)stores[DIARY_RECORDS].put({...recordRequest.result,syncStatus:"synced",syncedAt:Date.now()});};
+            }
+          };
+        });
+        synced++;await cacheDelete(logsCacheKey(sending.animeId));await cacheDelete("stats:episodeLogs");
+        const newerOperation=await diaryGet(DIARY_OPERATIONS,sending.opId);
+        if(newerOperation&&newerOperation.revision!==sending.revision)needsAnotherPass=true;
+      }catch(error){
+        await diaryTx([DIARY_OPERATIONS],"readwrite",stores=>{
+          const request=stores[DIARY_OPERATIONS].get(sending.opId);
+          request.onsuccess=()=>{const latest=request.result;if(latest&&latest.revision===sending.revision){latest.syncState="pending";latest.lastError=String(error?.code||error?.message||"sync");stores[DIARY_OPERATIONS].put(latest);}};
+        });
+        const newerOperation=await diaryGet(DIARY_OPERATIONS,sending.opId);
+        if(newerOperation&&newerOperation.revision!==sending.revision)needsAnotherPass=true;
+        if(!navigator.onLine||error?.code==="unavailable"||error?.code==="deadline-exceeded")break;
+        console.warn("Falha ao sincronizar registro do diário; operação preservada",error);
+      }
+    }
+    if(synced)window.dispatchEvent(new CustomEvent("diary-sync-updated"));
+    return {synced,pending:(await diaryGetAll(DIARY_OPERATIONS)).length>0};
+  })().finally(()=>{
+    diarySyncPromise=null;
+    if(needsAnotherPass&&navigator.onLine&&auth.currentUser?.uid===OWNER_UID)queueMicrotask(()=>syncDiaryQueue().catch(error=>console.warn("Falha ao retomar alteração concorrente do diário",error)));
+  });
+  return diarySyncPromise;
+}
+let offlineWarmPromise=null;
 async function freshOrCached(key,fetcher){
   const cached=await cacheGet(key);
   if(cached&&Date.now()-cached.savedAt<PUBLIC_CACHE_TTL)return cached.data;
@@ -66,7 +261,44 @@ async function freshOrCached(key,fetcher){
   catch(err){if(cached)return cached.data;throw err}
 }
 
+let aniListProgressSyncPromise=null,aniListProgressRetryTimer=null;
+async function syncAniListProgressQueue(){
+  if(aniListProgressSyncPromise)return aniListProgressSyncPromise;
+  if(!navigator.onLine||auth.currentUser?.uid!==OWNER_UID)return {synced:0,pending:true};
+  aniListProgressSyncPromise=(async()=>{
+    let synced=0;
+    const pending=await window.getPendingAniListProgress();
+    for(const item of pending){
+      if(!navigator.onLine||auth.currentUser?.uid!==OWNER_UID)break;
+      const latest=(await window.getPendingAniListProgress()).find(row=>Number(row.animeId)===Number(item.animeId));
+      if(!latest)continue;
+      try{
+        const result=await anilistWorkerRequest("/anilist/progress","POST",{animeId:Number(latest.animeId),progress:Number(latest.progress)});
+        if(!result||result.ok!==true||!Number.isInteger(Number(result.progress)))throw new Error("Resposta inválida ao sincronizar o progresso com o AniList.");
+        await window.removePendingAniListProgress(latest.animeId,latest.progress);
+        synced++;
+        emit("anilist-progress-sync-updated",{animeId:Number(latest.animeId),progress:Number(result.progress),remoteProgress:Number(result.remoteProgress)||0,changed:!!result.changed});
+      }catch(error){
+        await window.recordAniListProgressAttempt(latest.animeId,error?.message||error);
+        const failedRow=(await window.getPendingAniListProgress()).find(row=>Number(row.animeId)===Number(latest.animeId));
+        console.warn("Progresso local preservado; sincronização com AniList será retomada",latest.animeId,error);
+        // Backoff progressivo para indisponibilidade, expiração ou falhas temporárias do Worker/AniList.
+        if(navigator.onLine&&auth.currentUser?.uid===OWNER_UID&&!aniListProgressRetryTimer){
+          const attempts=Number(failedRow?.attempts)||1;
+          const delay=Math.min(30*60*1000,30*1000*Math.pow(2,Math.min(attempts-1,6)));
+          aniListProgressRetryTimer=setTimeout(()=>{aniListProgressRetryTimer=null;syncAniListProgressQueue().catch(retryError=>console.warn("Nova tentativa de sincronização falhou",retryError));},delay);
+        }
+        break;
+      }
+    }
+    const remaining=(await window.getPendingAniListProgress()).length;
+    if(!remaining&&aniListProgressRetryTimer){clearTimeout(aniListProgressRetryTimer);aniListProgressRetryTimer=null;}
+    return {synced,pending:remaining>0};
+  })().finally(()=>{aniListProgressSyncPromise=null;});
+  return aniListProgressSyncPromise;
+}
 window.hubFB={
+  syncAniListProgress:syncAniListProgressQueue,
   getAniListStatus:async()=>{
     const result=await anilistWorkerRequest("/auth/status","GET");
     if(!result||typeof result!=="object"||typeof result.connected!=="boolean")throw new Error("Resposta de status inválida.");
@@ -165,6 +397,43 @@ window.hubFB={
   getAllEpisodeLogs:async({refresh=false}={})=>{
     if(refresh)await cacheDelete("stats:episodeLogs");
     return freshOrCached("stats:episodeLogs",async()=>{const snap=await getDocs(collection(db,"users",OWNER_UID,"episodeLogs"));return snap.docs.map(d=>({id:d.id,...d.data()}));});
+  },
+  prepareOfflineData:async()=>{
+    if(offlineWarmPromise)return offlineWarmPromise;
+    offlineWarmPromise=(async()=>{
+      const results=await Promise.allSettled([
+        window.hubFB.getAllAnimeNotes(),
+        window.hubFB.getAllEpisodeLogs(),
+        window.hubFB.getSongScores()
+      ]);
+      const [notesResult,logsResult,scoresResult]=results;
+      let notesCount=0,logsCount=0,scoresCount=0;
+      if(notesResult.status==="fulfilled"){
+        for(const [id,note] of Object.entries(notesResult.value||{})){
+          await cacheSet(noteCacheKey(id),note);notesCount++;
+        }
+      }
+      if(logsResult.status==="fulfilled"){
+        const grouped=new Map();
+        for(const log of logsResult.value||[]){
+          const id=String(log.animeId??"");if(!id)continue;
+          if(!grouped.has(id))grouped.set(id,[]);
+          grouped.get(id).push({...log,createdAtMs:log.createdAtMs||log.createdAt?.toMillis?.()||0});
+          logsCount++;
+        }
+        for(const [id,logs] of grouped)await cacheSet(logsCacheKey(id),logs);
+      }
+      if(scoresResult.status==="fulfilled"){
+        const grouped=new Map();
+        for(const [key,score] of Object.entries(scoresResult.value||{})){
+          const id=key.split(":")[0];if(!grouped.has(id))grouped.set(id,{});
+          grouped.get(id)[key]=score;scoresCount++;
+        }
+        for(const [id,scores] of grouped)await cacheSet(`songScoresAnime:${id}`,scores);
+      }
+      return {notes:notesCount,logs:logsCount,scores:scoresCount,partial:results.some(result=>result.status==="rejected")};
+    })().finally(()=>{offlineWarmPromise=null;});
+    return offlineWarmPromise;
   },
   exportData:async()=>{
     if(!auth.currentUser)throw new Error("Faça login para exportar seus dados.");
@@ -431,17 +700,79 @@ window.hubFB={
   generateAnimeReview:async(payload)=>geminiWorkerRequest("/ai/generate-review",payload),
   saveAnimeReview:async(animeId,review)=>{requireOwner();const ref=notePath(animeId);await setDoc(ref,{animeId:Number(animeId),aiReview:{text:String(review.text||""),approvedAt:String(review.approvedAt||new Date().toISOString()),referenceId:review.referenceId??null,updatedAt:serverTimestamp()}},{merge:true});const check=await getDocFromServer(ref);const saved=check.exists()?check.data()?.aiReview:null;if(!saved||saved.text!==String(review.text||""))throw new Error("O Firebase não confirmou o conteúdo da resenha.");await cacheDelete(noteCacheKey(animeId));await cacheDelete("stats:animeNotes");return saved;},
   linkAnimeReviewReference:async(animeId,referenceId)=>{requireOwner();if(!referenceId)throw new Error("Identificador da referência inválido.");const ref=notePath(animeId);await updateDoc(ref,{"aiReview.referenceId":String(referenceId),"aiReview.updatedAt":serverTimestamp()});const check=await getDocFromServer(ref);if(check.data()?.aiReview?.referenceId!==String(referenceId))throw new Error("O Firebase não confirmou o vínculo com a Biblioteca de estilo.");await cacheDelete(noteCacheKey(animeId));await cacheDelete("stats:animeNotes");return true;},
-  addLog:async({animeId,episode,watchedAt,comment})=>{requireOwner();await addDoc(logsPath(),{animeId:Number(animeId),episode:Number(episode),watchedAt,comment,createdAt:serverTimestamp()});await cacheDelete(logsCacheKey(animeId));await cacheDelete("stats:episodeLogs")},
-  getLogs:async (animeId,{refresh=false}={})=>{
-    const key=logsCacheKey(animeId),q=query(logsPath(),where("animeId","==",Number(animeId)));
-    if(refresh){const snap=await getDocsFromServer(q),logs=snap.docs.map(d=>({id:d.id,...d.data(),createdAtMs:d.data().createdAt?.toMillis?.()||0}));await cacheSet(key,logs);return logs;}
-    return freshOrCached(key,async()=>{const snap=await getDocs(q);return snap.docs.map(d=>({id:d.id,...d.data(),createdAtMs:d.data().createdAt?.toMillis?.()||0}))});
+  addLog:async({animeId,episode,watchedAt,comment})=>{
+    requireOwner();
+    const numericAnimeId=Number(animeId),numericEpisode=Number(episode),cleanComment=String(comment||"").trim(),cleanDate=String(watchedAt||"");
+    if(!Number.isSafeInteger(numericAnimeId)||numericAnimeId<=0||!Number.isInteger(numericEpisode)||numericEpisode<0||!cleanComment||cleanComment.length>10000|| (cleanDate&&!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)))throw new Error("Dados inválidos para o registro do diário.");
+    const id=stableDiaryId(),record={id,animeId:numericAnimeId,episode:numericEpisode,watchedAt:cleanDate,comment:cleanComment,createdAtMs:Date.now(),syncStatus:"pending"};
+    await saveDiaryLocal(record,"create");
+    await cacheDelete(logsCacheKey(animeId));await cacheDelete("stats:episodeLogs");
+    if(navigator.onLine)syncDiaryQueue().catch(error=>console.warn("Diário salvo localmente; sincronização será retomada",error));
+    return {id,...record};
   },
-  updateLog:async(id,changes)=>{requireOwner();await updateDoc(doc(db,"users",OWNER_UID,"episodeLogs",id),{...changes,updatedAt:serverTimestamp()});await cacheDelete(logsCacheKey(window.activeDiaryAnime));await cacheDelete("stats:episodeLogs")},
-  deleteLog:async id=>{requireOwner();await deleteDoc(doc(db,"users",OWNER_UID,"episodeLogs",id));await cacheDelete(logsCacheKey(window.activeDiaryAnime));await cacheDelete("stats:episodeLogs")} 
+  getLogs:async(animeId,{refresh=false}={})=>{
+    const key=logsCacheKey(animeId),q=query(logsPath(),where("animeId","==",Number(animeId)));
+    let remote=[],remoteAuthoritative=false;
+    try{
+      const snap=refresh?await getDocsFromServer(q):await getDocs(q);
+      remoteAuthoritative=!snap.metadata?.fromCache;
+      remote=snap.docs.map(d=>({id:d.id,...d.data(),createdAtMs:d.data().createdAt?.toMillis?.()||d.data().createdAtMs||0,syncStatus:"synced"}));
+      if(snap.metadata?.fromCache){
+        const cached=await cacheGet(key);
+        if(cached?.data){const combined=new Map(cached.data.map(row=>[row.id,row]));remote.forEach(row=>combined.set(row.id,row));remote=[...combined.values()];}
+      }
+      await cacheSet(key,remote);
+    }catch(error){
+      const cached=await cacheGet(key);
+      if(cached)remote=cached.data;
+      else if(!(await diaryGetAll(DIARY_RECORDS)).some(row=>Number(row.animeId)===Number(animeId)))throw error;
+    }
+    return mergeDiaryRecords(animeId,remote,!remoteAuthoritative);
+  },
+  updateLog:async(id,changes)=>{
+    requireOwner();
+    let record=await diaryGet(DIARY_RECORDS,id);
+    if(!record){
+      const logs=await window.hubFB.getLogs(window.activeDiaryAnime);
+      record=logs.find(row=>row.id===id);
+    }
+    if(!record)throw new Error("Registro não encontrado. Abra o diário novamente antes de editar.");
+    const episode=Number(changes.episode),watchedAt=String(changes.watchedAt||""),comment=String(changes.comment||"").trim();
+    if(!Number.isInteger(episode)||episode<0||!comment||comment.length>10000||(watchedAt&&!/^\d{4}-\d{2}-\d{2}$/.test(watchedAt)))throw new Error("Dados inválidos para editar o registro.");
+    if(!(await diaryGet(DIARY_RECORDS,id)))await diaryTx([DIARY_RECORDS],"readwrite",stores=>stores[DIARY_RECORDS].put({...record,syncStatus:"synced"}));
+    await updateDiaryLocal(id,{episode,watchedAt,comment,updatedAtMs:Date.now()});
+    await cacheDelete(logsCacheKey(record.animeId));await cacheDelete("stats:episodeLogs");
+    if(navigator.onLine)syncDiaryQueue().catch(error=>console.warn("Edição preservada localmente; sincronização será retomada",error));
+  },
+  deleteLog:async id=>{
+    requireOwner();
+    let record=await diaryGet(DIARY_RECORDS,id);
+    if(!record){
+      const logs=await window.hubFB.getLogs(window.activeDiaryAnime);
+      record=logs.find(row=>row.id===id);
+      if(record)await diaryTx([DIARY_RECORDS],"readwrite",stores=>stores[DIARY_RECORDS].put({...record,syncStatus:"synced"}));
+    }
+    if(!record)throw new Error("Registro não encontrado. Abra o diário novamente antes de excluir.");
+    await removeDiaryLocal(id);
+    await cacheDelete(logsCacheKey(record.animeId));await cacheDelete("stats:episodeLogs");
+    if(navigator.onLine)syncDiaryQueue().catch(error=>console.warn("Exclusão preservada localmente; sincronização será retomada",error));
+  },
+  syncDiary:syncDiaryQueue 
 };
 onAuthStateChanged(auth,u=>{
   emit("fb-user",u&&u.uid===OWNER_UID?{uid:u.uid,name:u.displayName||u.email}:null);
   if(u&&u.uid!==OWNER_UID)signOut(auth).catch(()=>{});
+  if(u&&u.uid===OWNER_UID){
+    if(navigator.onLine)window.hubFB.prepareOfflineData().then(result=>console.info("Dados pessoais preparados para uso offline",result)).catch(error=>console.warn("Falha ao preparar dados pessoais offline",error));
+    syncDiaryQueue().catch(error=>console.warn("Não foi possível retomar a fila do diário",error));
+    syncAniListProgressQueue().catch(error=>console.warn("Não foi possível retomar a fila de progresso do AniList",error));
+  }
   if(window.activeDiaryAnime&&document.getElementById("detail-diary")&&!document.getElementById("detail-diary").classList.contains("hidden"))window.dispatchEvent(new CustomEvent("diary-auth-refresh"));
+});
+window.addEventListener("online",()=>{
+  if(auth.currentUser?.uid===OWNER_UID){
+    window.hubFB.prepareOfflineData().catch(error=>console.warn("Falha ao atualizar dados pessoais offline",error));
+    syncDiaryQueue().catch(error=>console.warn("Falha ao retomar a fila do diário",error));
+    syncAniListProgressQueue().catch(error=>console.warn("Falha ao retomar a fila de progresso do AniList",error));
+  }
 });

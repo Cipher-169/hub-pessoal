@@ -393,6 +393,7 @@ dialog{border-color:rgba(164,178,211,.22);box-shadow:0 28px 90px rgba(0,0,0,.55)
 .diary-entry-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .diary-entry-head strong{font-family:var(--serif);font-size:1.05rem}
 .diary-entry p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.diary-sync-state{display:inline-block;margin:0 0 8px;font-size:.72rem;letter-spacing:.01em;color:var(--muted)}.diary-sync-state.is-pending{color:#e8b76b}.diary-sync-state.is-synced{color:#83b99b}
 .diary-actions{display:flex;gap:7px;margin-top:12px}
 .diary-actions button{background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 10px;color:var(--muted);font-size:.82rem}
 .diary-actions button:hover{border-color:var(--sun);color:var(--text)}
@@ -1736,3 +1737,93 @@ button:disabled{cursor:not-allowed;opacity:.55}
 #dlg.anime-page .anime-overview-shortcuts small{color:var(--muted);font-size:.7rem;line-height:1.4}
 @media(max-width:900px){#dlg.anime-page .anime-detail-hero-content{grid-template-columns:110px minmax(0,1fr)}#dlg.anime-page .anime-progress-card{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 14px}#dlg.anime-page .anime-progress-card>strong{grid-column:2;grid-row:1/3;margin:0}#dlg.anime-page .anime-progress-track{grid-column:1;margin:0}#dlg.anime-page .anime-progress-card>small{grid-column:1}#dlg.anime-page .anime-overview-grid{grid-template-columns:1fr}}
 @media(max-width:600px){#dlg.anime-page .anime-detail-hero{min-height:0;padding:18px 13px 20px;background-position:center 30%}#dlg.anime-page .anime-detail-hero-shade{background:linear-gradient(90deg,rgba(5,10,22,.9),rgba(5,10,22,.48)),linear-gradient(0deg,rgba(7,12,24,.96),rgba(7,12,24,.15))}#dlg.anime-page .anime-detail-hero-content{grid-template-columns:76px minmax(0,1fr);gap:12px;padding-top:34px}#dlg.anime-page .anime-detail-cover{border-radius:8px}#dlg.anime-page .anime-detail-kickers{gap:5px;margin-bottom:8px}#dlg.anime-page .anime-detail-kickers span{padding:4px 7px;font-size:.65rem}#dlg.anime-page .anime-detail-heading h1{margin-bottom:9px;font-size:clamp(1.35rem,6vw,2rem)}#dlg.anime-page .anime-detail-ratings{gap:9px;margin-bottom:10px;font-size:.72rem}#dlg.anime-page .anime-detail-actions{gap:6px}#dlg.anime-page .anime-detail-actions button,#dlg.anime-page .anime-detail-actions a{min-height:36px;padding:7px 9px;font-size:.72rem}#dlg.anime-page .anime-detail-refresh{grid-column:1/-1;margin-top:0}#dlg.anime-page .anime-progress-card{padding:12px}#dlg.anime-page .db{padding:10px 10px 26px}#dlg.anime-page .detail-tabs{justify-content:flex-start;overflow-x:auto;flex-wrap:nowrap}#dlg.anime-page .detail-tabs button{flex:0 0 auto;padding:8px 11px;font-size:.76rem}#dlg.anime-page .anime-overview-panel{padding:15px}#dlg.anime-page .anime-overview-shortcuts{grid-template-columns:1fr}#dlg.anime-page .anime-overview-shortcuts button{display:grid;grid-template-columns:25px 1fr;align-items:center;gap:2px 8px}#dlg.anime-page .anime-overview-shortcuts button>span{grid-row:1/3}#dlg.anime-page .anime-overview-shortcuts small{grid-column:2}}
+
+/* Etapa 2 PWA — experiência mobile própria */
+.mobile-bottom-nav,.mobile-more-menu,.mobile-more-backdrop{display:none}
+@media(max-width:680px){
+  body{padding-bottom:calc(66px + env(safe-area-inset-bottom,0px))}
+  .sidebar{
+    position:sticky;top:0;z-index:40;width:100%;height:54px;min-height:54px;
+    padding:0 16px;border:0;border-bottom:1px solid rgba(145,169,255,.14);
+    background:rgba(9,15,29,.96);backdrop-filter:blur(18px);box-shadow:0 8px 24px rgba(0,0,0,.16)
+  }
+  .sidebar-brand{height:54px;padding:0;border:0;justify-content:flex-start}
+  .sidebar .brand{font-size:1.02rem;letter-spacing:.02em}
+  .sidebar .project-version{display:inline-flex;font-size:.62rem;padding:2px 7px}
+  .sidebar .anilist-profile-link{margin-left:auto;padding:5px 9px;border:1px solid rgba(145,169,255,.2);border-radius:8px;color:#aebfff;font-size:.7rem}
+  .sidebar .tabs,.sidebar .settings-nav,.sidebar-profile,.sidebar-quick-stats,.sidebar-bottom{display:none!important}
+  .app-main{margin:0;min-height:calc(100dvh - 54px)}
+  .app-header{background:rgba(13,20,35,.88)}
+  .app-header .top{min-height:54px;padding:8px 13px}
+  .app-header .top-context{display:none}
+  .app-header .who{width:100%;justify-content:flex-end;gap:7px}
+  .app-header .who button{min-height:36px;padding:7px 11px;border-radius:9px;font-size:.72rem}
+  .wrap{padding:14px 13px 32px}
+  .mobile-bottom-nav{
+    position:fixed;z-index:80;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+    min-height:calc(64px + env(safe-area-inset-bottom,0px));padding:6px 7px calc(6px + env(safe-area-inset-bottom,0px));
+    border-top:1px solid rgba(145,169,255,.16);background:rgba(10,16,31,.96);backdrop-filter:blur(22px);
+    box-shadow:0 -10px 35px rgba(0,0,0,.24)
+  }
+  .mobile-bottom-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;min-height:48px;padding:4px 2px;border:0;border-radius:10px;background:transparent;color:#8291b2;font-size:.62rem;font-weight:650;letter-spacing:.01em}
+  .mobile-bottom-nav button[aria-selected="true"]{background:rgba(124,156,255,.12);color:#dce5ff}
+  .mobile-bottom-nav button[aria-selected="true"] .mobile-nav-icon{color:#a9bcff}
+  .mobile-nav-icon{height:22px;color:#94a3c6;font-size:1.25rem;line-height:22px}
+  .mobile-bottom-nav button:last-child .mobile-nav-icon{font-size:.8rem;letter-spacing:2px}
+  .mobile-more-backdrop{position:fixed;z-index:88;inset:0;display:block;background:rgba(1,5,14,.48);backdrop-filter:blur(2px)}
+  .mobile-more-backdrop.hidden{display:none}
+  .mobile-more-menu{position:fixed;z-index:89;right:12px;bottom:calc(75px + env(safe-area-inset-bottom,0px));display:grid;gap:5px;width:min(285px,calc(100vw - 24px));padding:9px;border:1px solid rgba(145,169,255,.2);border-radius:16px;background:#141e34;box-shadow:0 18px 55px rgba(0,0,0,.48)}
+  .mobile-more-menu.hidden{display:none}
+  .mobile-more-menu button{display:flex;align-items:center;gap:12px;min-height:46px;padding:9px 11px;border:0;border-radius:10px;background:transparent;color:#e0e7fb;text-align:left;font-size:.8rem;font-weight:600}
+  .mobile-more-menu button:active,.mobile-more-menu button:hover{background:rgba(124,156,255,.12)}
+  .mobile-more-menu button span{display:grid;place-items:center;width:25px;height:25px;border-radius:8px;background:rgba(124,156,255,.12);color:#afc0ff;font-size:1rem}
+  .now-feature{min-height:290px;margin-bottom:16px;padding:21px 17px;border-radius:15px}
+  .now-feature-description{max-width:85%;font-size:.82rem}
+  .now-feature-cover{right:8px;bottom:-18px;width:94px;opacity:.34}
+  .now-dashboard-watching,.now-library-summary,.now-activity-panel,.now-upcoming-panel{border-radius:13px}
+  #dlg.anime-page .db{padding-bottom:38px}
+  body:has(#dlg.anime-page.is-open) .mobile-bottom-nav{display:none}
+}
+@media(max-width:390px){
+  .sidebar{padding-inline:12px}
+  .sidebar .brand{font-size:.94rem}
+  .sidebar .project-version{display:none}
+  .app-header .who button{font-size:.68rem;padding:6px 8px}
+  .mobile-bottom-nav button{font-size:.58rem}
+}
+@media(min-width:681px){.mobile-bottom-nav,.mobile-more-menu,.mobile-more-backdrop{display:none!important}}
+
+
+/* Etapa 4 — estado de conexão e sincronização automática */
+.network-indicator{
+  display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:6px 10px;
+  border:1px solid rgba(145,169,255,.17);border-radius:999px;
+  background:rgba(9,15,29,.62);color:#aebbd6;font-size:.72rem;font-weight:700;
+  white-space:nowrap;backdrop-filter:blur(12px)
+}
+.network-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#64c994;box-shadow:0 0 0 3px rgba(100,201,148,.12)}
+.network-indicator[data-state="offline"]{border-color:rgba(255,133,115,.25);color:#ffb2a5}
+.network-indicator[data-state="offline"] .network-dot{background:#f07869;box-shadow:0 0 0 3px rgba(240,120,105,.13)}
+.network-indicator[data-state="syncing"]{border-color:rgba(241,200,121,.28);color:#f1d49a}
+.network-indicator[data-state="syncing"] .network-dot{background:#efbd62;box-shadow:0 0 0 3px rgba(239,189,98,.13);animation:network-pulse 1.25s ease-in-out infinite}
+@keyframes network-pulse{50%{opacity:.42;transform:scale(.82)}}
+@media(max-width:680px){
+  .app-header .who{justify-content:flex-start}
+  .network-indicator{margin-right:auto;min-height:32px;padding:5px 9px;font-size:.68rem}
+  .app-header .who button{flex:0 0 auto}
+}
+@media(prefers-reduced-motion:reduce){.network-indicator[data-state="syncing"] .network-dot{animation:none}}
+
+
+/* Etapa 5 — contador local independente */
+#dlg.anime-page .anime-progress-card{display:grid;gap:13px}
+#dlg.anime-page .progress-source{min-width:0}
+#dlg.anime-page .progress-source>span{display:block;color:#b9c6e2;font-size:.76rem}
+#dlg.anime-page .progress-source>strong{display:block;margin:5px 0;font-size:1.65rem;letter-spacing:-.04em}
+#dlg.anime-page .progress-source>strong small{color:#aab8d4;font-size:.82rem;font-weight:500}
+#dlg.anime-page .progress-source>small{display:block;color:#9eaccb;font-size:.69rem;line-height:1.4}
+#dlg.anime-page .local-progress-source{padding-top:12px;border-top:1px solid rgba(190,207,247,.16)}
+#dlg.anime-page .local-progress-actions{display:flex;gap:8px;margin:9px 0}
+#dlg.anime-page .local-progress-actions button{min-height:36px;padding:7px 13px;border:1px solid rgba(160,185,240,.25);border-radius:9px;background:rgba(115,148,230,.14);color:#edf2ff;font:600 .78rem var(--sans);cursor:pointer}
+#dlg.anime-page .local-progress-actions button[data-local-progress-step="1"]{background:linear-gradient(120deg,#6d9dff,#8c8ce9);border-color:transparent;color:#071329}
+#dlg.anime-page .local-progress-actions button:disabled{opacity:.4;cursor:not-allowed}
