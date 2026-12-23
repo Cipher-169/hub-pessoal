@@ -47,9 +47,18 @@ function renderLibrarySummary(){
 function renderNow(){
   const w=animes.filter(a=>["CURRENT","REPEATING"].includes(a.status)),p=animes.filter(a=>a.status==="PLANNING");
   const now=p.filter(a=>a.airing==="RELEASING"),soon=p.filter(a=>a.airing==="NOT_YET_RELEASED"),old=p.filter(a=>!["RELEASING","NOT_YET_RELEASED"].includes(a.airing));
-  const watchingContent=w.length?sec("Continue assistindo",w,wide,"wides"):'<h2>Continue assistindo</h2><p class="now-watching-empty">Você não tem animes em andamento no momento. Quando começar a assistir algo no AniList, ele aparecerá aqui.</p>';
+  const savedWatchingView=(()=>{try{const saved=localStorage.getItem("nexus-watching-view");return saved==="compact"||saved==="featured"?saved:(window.matchMedia?.("(max-width: 700px)").matches?"compact":"featured")}catch(_){return window.innerWidth<=700?"compact":"featured"}})();
+  const watchingContent=w.length?`<header class="now-watching-heading"><h2>Continue assistindo <span class="meta">${w.length}</span></h2><div class="now-watching-toggle" role="group" aria-label="Modo de visualização"><button type="button" data-watching-view="featured" aria-pressed="${savedWatchingView==="featured"}">Banners</button><button type="button" data-watching-view="compact" aria-pressed="${savedWatchingView==="compact"}">Lista</button></div></header><div class="wides ${savedWatchingView==="compact"?"is-compact":"is-featured"}">${w.map(wide).join("")}</div>`:'<h2>Continue assistindo</h2><p class="now-watching-empty">Você não tem animes em andamento no momento. Quando começar a assistir algo no AniList, ele aparecerá aqui.</p>';
   $("view").innerHTML=renderHero()+`<div class="now-dashboard-grid"><section class="now-dashboard-watching">${watchingContent}</section>${renderLibrarySummary()}</div><div class="now-lower-grid"><section class="now-activity-panel"><header class="now-panel-heading"><h2>Atividade recente</h2><span>Seu histórico no Hub</span></header><div id="now-activity-content" class="now-activity-content"><div class="msg">Carregando sua atividade…</div></div></section><section class="now-upcoming-panel"><header class="now-panel-heading"><h2>Próximos episódios</h2><span>Agenda do AniList</span></header><div id="now-upcoming-content" class="now-upcoming-content"><p class="now-upcoming-placeholder">Carregando a agenda do AniList…</p></div></section></div>`+sec("Planejo, no ar agora",now,poster,"grid")+sec("Planejo, em breve",soon,poster,"grid")+
    (old.length?`<details><summary>Planejo, já lançados (${old.length})</summary><div class="grid">${old.map(poster).join("")}</div></details>`:"");
+  document.querySelectorAll("[data-watching-view]").forEach(button=>button.addEventListener("click",()=>{
+    const mode=button.dataset.watchingView, list=document.querySelector(".now-dashboard-watching .wides");
+    if(!list)return;
+    list.classList.toggle("is-compact",mode==="compact");
+    list.classList.toggle("is-featured",mode!=="compact");
+    document.querySelectorAll("[data-watching-view]").forEach(item=>item.setAttribute("aria-pressed",String(item===button)));
+    try{localStorage.setItem("nexus-watching-view",mode)}catch(_){}
+  }));
   updateSidebarSummary();
   loadRecentActivity();
   loadUpcomingEpisodes();

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "nexus-animes-shell-";
-const CACHE_VERSION = "24.22";
+const CACHE_VERSION = "24.23";
 const SHELL_CACHE = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const IMAGE_CACHE = "nexus-animes-images-v1";
 const MAX_IMAGE_CACHE_ITEMS = 2000;

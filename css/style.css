@@ -1827,3 +1827,42 @@ button:disabled{cursor:not-allowed;opacity:.55}
 #dlg.anime-page .local-progress-actions button{min-height:36px;padding:7px 13px;border:1px solid rgba(160,185,240,.25);border-radius:9px;background:rgba(115,148,230,.14);color:#edf2ff;font:600 .78rem var(--sans);cursor:pointer}
 #dlg.anime-page .local-progress-actions button[data-local-progress-step="1"]{background:linear-gradient(120deg,#6d9dff,#8c8ce9);border-color:transparent;color:#071329}
 #dlg.anime-page .local-progress-actions button:disabled{opacity:.4;cursor:not-allowed}
+
+/* ====================== ETAPA 8 — EXPERIÊNCIA MOBILE ====================== */
+.now-dashboard-watching{min-width:0;max-width:100%;overflow:hidden}
+.now-watching-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px;min-width:0}
+.now-watching-heading h2{margin:0!important;min-width:0}
+.now-watching-toggle{display:inline-flex;flex:0 0 auto;gap:3px;padding:3px;border:1px solid rgba(145,169,255,.18);border-radius:10px;background:rgba(8,14,27,.55)}
+.now-watching-toggle button{min-height:34px;padding:6px 11px;border:0;border-radius:7px;background:transparent;color:#9eabc6;font:600 .75rem var(--sans);cursor:pointer}
+.now-watching-toggle button[aria-pressed="true"]{background:rgba(145,169,255,.2);color:#e8edff;box-shadow:inset 0 0 0 1px rgba(145,169,255,.2)}
+.now-dashboard-watching .wides.is-featured{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:11px}
+.now-dashboard-watching .wides.is-featured .wide{display:flex;min-width:0;min-height:174px}
+.now-dashboard-watching .wides.is-compact{display:flex;flex-direction:column;gap:8px;min-width:0}
+.now-dashboard-watching .wides.is-compact .wide{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;gap:12px;width:100%;min-width:0;min-height:82px;padding:9px 11px;border:1px solid rgba(145,169,255,.14);border-radius:11px;background:linear-gradient(110deg,rgba(27,39,64,.96),rgba(16,25,43,.96));box-shadow:none;text-align:left;overflow:hidden}
+.now-dashboard-watching .wides.is-compact .wide::before{content:none}
+.now-dashboard-watching .wides.is-compact .wide>img{display:block;width:58px;height:66px;min-width:0;object-fit:cover;border-radius:7px}
+.now-dashboard-watching .wides.is-compact .wide>div{min-width:0;padding:0}
+.now-dashboard-watching .wides.is-compact .wide b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.88rem;line-height:1.35}
+.now-dashboard-watching .wides.is-compact .wide .meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px;font-size:.72rem}
+.now-dashboard-watching .wides.is-compact .wide .pb{height:5px;margin:7px 0 4px}
+.now-dashboard-watching .wides.is-compact .wide .pb+i{display:none}
+.now-dashboard-watching .wides.is-compact .wide .meta:last-child{margin-top:0}
+.now-dashboard-watching .wides .wide:focus-visible,.now-watching-toggle button:focus-visible{outline:2px solid #a99aff;outline-offset:3px}
+html,body{max-width:100%;overflow-x:clip}
+#app,.app-main,.wrap,#view,.now-dashboard-grid,.now-lower-grid{min-width:0;max-width:100%}
+#view>*{min-width:0;max-width:100%}
+@media(max-width:700px){
+  .now-dashboard-grid,.now-lower-grid{grid-template-columns:minmax(0,1fr)}
+  .now-dashboard-watching .wides.is-featured{grid-template-columns:minmax(0,1fr)}
+  .now-dashboard-watching .wides.is-featured .wide{min-height:145px}
+  .now-dashboard-watching .wides.is-compact .wide{grid-template-columns:54px minmax(0,1fr);min-height:76px;padding:8px 9px;gap:10px}
+  .now-dashboard-watching .wides.is-compact .wide>img{width:54px;height:62px}
+  .now-watching-heading{align-items:flex-start;flex-wrap:wrap}
+  .now-watching-toggle{margin-left:auto}
+}
+@media(max-width:390px){
+  .now-watching-heading h2{font-size:1.08rem!important}
+  .now-watching-toggle button{padding:6px 9px;font-size:.7rem}
+  .wrap{padding-left:12px;padding-right:12px}
+}
+/* ====================== FIM DA ETAPA 8 ====================== */

@@ -18,7 +18,7 @@
 
 ## ✨ Sobre o projeto
 
-**Versão atual do pacote: 24.22 — Etapa 7 (sincronização do contador com AniList).**
+**Versão atual do pacote: 24.23 — Etapa 7 (sincronização do contador com AniList).**
 
 O **Hub de Animes** é um projeto pessoal desenvolvido para reunir e organizar minha experiência com animes em um só lugar.
 
@@ -28,7 +28,7 @@ Mais do que uma lista de animes, a proposta é construir um arquivo pessoal de t
 
 ## Etapas recentes
 - **Etapa 6 (24.21):** diário de episódios offline com fila persistente e sincronização idempotente com Firestore.
-- **Etapa 7 (24.22):** sincronização automática dos aumentos do contador local com o AniList via Cloudflare Worker; reduções locais não reduzem o progresso oficial.
+- **Etapa 7 (24.23):** sincronização automática dos aumentos do contador local com o AniList via Cloudflare Worker; reduções locais não reduzem o progresso oficial.
 
 ## 🍿 Funcionalidades
 
@@ -111,3 +111,10 @@ As permissões efetivas de leitura e escrita também dependem das regras de segu
 Desenvolvido para transformar cada anime assistido em uma experiência registrada. 🎬
 
 </div>
+
+
+## Versão 24.23 — Ajustes de experiência mobile
+- Alternância entre banners grandes e lista compacta em “Continue assistindo”.
+- A lista compacta exibe todos os animes em andamento, com capa, temporada, progresso e episódios.
+- Preferência de visualização salva localmente no aparelho (Lista como padrão em celulares).
+- Ajustes responsivos para evitar transbordamento horizontal da página em telas estreitas.
